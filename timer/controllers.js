@@ -76,6 +76,10 @@ let activeTool = "clock"; // the tool actually shown — usually state.tool, but
 const multiAlerted = new Map(); // id → endTime we've chimed for, so each multi-timer rings exactly once
 let mtDragId = null; // id of the row currently being dragged (drag-and-drop reorder)
 let mtEditingId = null; // id of the row currently in inline-edit mode (or null)
+let mtRefocusId = null; // id of the row whose label should regain focus after the next renderMultiTimers (exit-edit)
+let mtDragHintRow = null; // last row currently showing a drop-target hint (drag debounce)
+let mtDragHintAfter = false; // which half the last hint pointed at — avoids re-applying the same classes per pixel
+let mtIdCounter = 0; // monotonic suffix for newMultiId so two adds in the same ms can't collide
 const mtRows = new Map(); // id → { row, lbl, time, primary } — references for per-frame updates without rebuilding
 // Honour the OS "reduce motion" setting: the analog second hand ticks per second
 // instead of sweeping, and the visual-timer dial steps once a second.
@@ -590,7 +594,7 @@ function renderPresets() {
 // Lives entirely beside the single-timer state — `state.timers` is a separate
 // list, with its own alarms ("multiEnd:<id>") and notifications in the bg.
 
-const newMultiId = () => `mt${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const newMultiId = () => `mt${Date.now().toString(36)}${(++mtIdCounter).toString(36)}${Math.random().toString(36).slice(2, 4)}`;
 
 // Same icon family as the existing single-timer primary, used in each row.
 function makeIcon(kind) {
@@ -705,6 +709,7 @@ function multiBeginEdit(id) {
 
 function multiCancelEdit() {
   if (!mtEditingId) return;
+  mtRefocusId = mtEditingId;
   mtEditingId = null;
   renderMultiTimers();
 }
@@ -722,6 +727,7 @@ function multiSaveEdit(id, ms) {
     if (x.status === "paused") return { ...x, remaining: ms, duration: ms };
     return x;
   });
+  mtRefocusId = id;
   mtEditingId = null;
   persist({ timers });
 }
@@ -1290,6 +1296,7 @@ function multiReorder(srcId, destId, dropAfter) {
 
 function clearMtDropHints() {
   for (const { row } of mtRows.values()) row.classList.remove("mt-drop-before", "mt-drop-after");
+  mtDragHintRow = null;
 }
 
 // Build the list of timer rows. Called on add/remove/replace; per-frame text
@@ -1530,11 +1537,20 @@ function renderMultiTimers() {
       e.dataTransfer.dropEffect = "move";
       const rect = row.getBoundingClientRect();
       const after = (e.clientY - rect.top) > rect.height / 2;
-      clearMtDropHints();
+      // Skip DOM churn while the pointer stays on the same half of the same row.
+      if (mtDragHintRow === row && mtDragHintAfter === after) return;
+      if (mtDragHintRow && mtDragHintRow !== row) {
+        mtDragHintRow.classList.remove("mt-drop-before", "mt-drop-after");
+      } else if (mtDragHintRow === row) {
+        row.classList.remove("mt-drop-before", "mt-drop-after");
+      }
       row.classList.add(after ? "mt-drop-after" : "mt-drop-before");
+      mtDragHintRow = row;
+      mtDragHintAfter = after;
     });
     row.addEventListener("dragleave", () => {
       row.classList.remove("mt-drop-before", "mt-drop-after");
+      if (mtDragHintRow === row) mtDragHintRow = null;
     });
     row.addEventListener("drop", (e) => {
       if (!mtDragId || mtDragId === tim.id) return;
@@ -1550,11 +1566,19 @@ function renderMultiTimers() {
     mtRows.set(tim.id, { row, lbl, time, primary, editing: false });
   }
   tickMultiTimers(); // paint initial text + icons
+  // Honour a pending refocus from edit save/cancel — restores keyboard context
+  // to the row's label after the time slot rebuild.
+  if (mtRefocusId) {
+    const r = mtRows.get(mtRefocusId);
+    mtRefocusId = null;
+    if (r?.lbl) setTimeout(() => r.lbl.focus(), 0);
+  }
 }
 
 function tickMultiTimers() {
   if (!mtRows.size) return;
   const now = Date.now();
+  const trim = state.timerTrim;
   for (const tim of state.timers || []) {
     const r = mtRows.get(tim.id);
     if (!r || r.editing) continue; // edit mode owns the row's time slot
@@ -1565,25 +1589,37 @@ function tickMultiTimers() {
         : tim.status === "ended"
           ? 0
           : tim.duration;
-    r.time.textContent = formatTimer(ms, { trimLeading: state.timerTrim });
+    // Skip the formatTimer call + textContent write when neither the displayed
+    // ms nor the trim preference changed (paused/ended/idle rows hit this most).
+    if (ms !== r.lastMs || trim !== r.lastTrim) {
+      r.time.textContent = formatTimer(ms, { trimLeading: trim });
+      r.lastMs = ms;
+      r.lastTrim = trim;
+    }
     const ended = tim.status === "ended";
-    r.time.classList.toggle("text-rose-600", ended);
-    r.time.classList.toggle("dark:text-rose-400", ended);
-    r.time.classList.toggle("text-slate-900", !ended);
-    r.time.classList.toggle("dark:text-slate-50", !ended);
-    r.row.classList.toggle("border-rose-300", ended);
-    r.row.classList.toggle("dark:border-rose-700", ended);
+    if (ended !== r.lastEnded) {
+      r.time.classList.toggle("text-rose-600", ended);
+      r.time.classList.toggle("dark:text-rose-400", ended);
+      r.time.classList.toggle("text-slate-900", !ended);
+      r.time.classList.toggle("dark:text-slate-50", !ended);
+      r.row.classList.toggle("border-rose-300", ended);
+      r.row.classList.toggle("dark:border-rose-700", ended);
+      r.lastEnded = ended;
+    }
     const which = ended ? "stop" : tim.status === "running" ? "pause" : "play";
-    setPrimaryIcon(r.primary, which);
-    // Pause reads as the active state — paint it blue. Other icons revert.
-    r.primary?.classList.toggle("text-blue-600", which === "pause");
-    r.primary?.classList.toggle("dark:text-blue-400", which === "pause");
-    // The "stop" state is decorative — the reset button to the right does the
-    // actual reset. Disable the primary so clicks don't trip the toggle.
-    if (r.primary) {
-      r.primary.disabled = ended;
-      r.primary.classList.toggle("opacity-30", ended);
-      r.primary.classList.toggle("cursor-not-allowed", ended);
+    if (which !== r.lastWhich) {
+      setPrimaryIcon(r.primary, which);
+      // Pause reads as the active state — paint it blue. Other icons revert.
+      r.primary?.classList.toggle("text-blue-600", which === "pause");
+      r.primary?.classList.toggle("dark:text-blue-400", which === "pause");
+      // The "stop" state is decorative — the reset button to the right does the
+      // actual reset. Disable the primary so clicks don't trip the toggle.
+      if (r.primary) {
+        r.primary.disabled = ended;
+        r.primary.classList.toggle("opacity-30", ended);
+        r.primary.classList.toggle("cursor-not-allowed", ended);
+      }
+      r.lastWhich = which;
     }
   }
 }
@@ -1805,6 +1841,16 @@ export async function initApp(opts = {}) {
     // the wake lock is dropped when the tab hides; reclaim it when it's shown again
     document.addEventListener("visibilitychange", updateWakeLock);
   }
+
+  // Release the AudioContext when the surface is hidden so it doesn't sit open
+  // indefinitely (only used as the chime fallback on engines without offscreen).
+  // primeAudio() re-creates it on the next user gesture.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && audioCtx) {
+      audioCtx.close().catch(() => {});
+      audioCtx = null;
+    }
+  });
 
   // Reflect changes made in the other surface (popup ↔ full page) live. Running
   // state changes in local; synced preferences in sync (when on) or local (off),

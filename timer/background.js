@@ -279,12 +279,25 @@ async function endMultiNow(id) {
     // manual state the user set.
     const next = timers[idx + 1];
     let chainedEndTime = 0;
+    let chainedNextId = "";
     if (tim.linkedNext && next && next.status === "idle") {
       chainedEndTime = Date.now() + (next.duration || 0);
+      chainedNextId = next.id;
       updated[idx + 1] = { ...next, status: "running", endTime: chainedEndTime, remaining: next.duration || 0 };
     }
     await chrome.storage.local.set({ timers: updated });
-    if (chainedEndTime) await scheduleMulti(next.id, chainedEndTime);
+    // Guard the chain hand-off against a concurrent removal in another surface:
+    // re-read once after writing and only schedule the alarm if the next row
+    // is still present and running. Otherwise sweep any orphaned alarm.
+    if (chainedNextId) {
+      const fresh = await getTimers();
+      const live = fresh.find((x) => x.id === chainedNextId);
+      if (live && live.status === "running" && live.endTime === chainedEndTime) {
+        await scheduleMulti(chainedNextId, chainedEndTime);
+      } else {
+        await chrome.alarms.clear(MULTI_ALARM_PREFIX + chainedNextId);
+      }
+    }
 
     // Per-row mute: when this timer's bell is off, skip chime + notification.
     // Common with chains so only the last bell-on row in a sequence rings.
