@@ -4,6 +4,14 @@ All notable changes to Timer are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project
 uses [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] — 2026-12-15
+
+### Fixed
+
+- Countdown transitions are serialized and stale completions rejected; scheduling is confirmed before promising background completion.
+- Snoozes are tied to their deadline with a capacity warning; links survive reordering and removal.
+- Prompts contain focus (F no longer toggles fullscreen behind them) and chains can be reordered from the keyboard; sound failures are reported.
+
 ## [0.1.0] — 2026-05-27
 
 First working version.

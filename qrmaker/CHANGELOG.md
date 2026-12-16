@@ -4,6 +4,15 @@ All notable changes to QRmaker are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project
 uses [Semantic Versioning](https://semver.org/).
 
+## [0.11.1] — 2026-12-15
+
+### Fixed
+
+- Sensitive payloads (Wi-Fi passwords, contacts, credentials) skip incidental history; explicit save asks first.
+- Saves wait for the IndexedDB commit; deleted history is never recreated, Save as new is explicit.
+- Map coordinates must be complete and in range; scans have one active owner and page-scan results are correlated one-to-one.
+- Remote image previews use the same consent as decoding; preset and logo failures are surfaced with retry.
+
 ## [0.11.0] — 2026-05-25
 
 ### Changed

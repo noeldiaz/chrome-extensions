@@ -4,6 +4,15 @@ All notable changes to Screener are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project
 uses [Semantic Versioning](https://semver.org/).
 
+## [0.8.1] — 2026-12-15
+
+### Fixed
+
+- Full-page capture on hi-DPI displays truncates to the pixel budget (visibly marked partial) instead of failing.
+- Concurrent captures in two windows no longer abort each other; the editor opens in the source window, and aborted captures explain that the page changed.
+- With sync on, Options deletes the legacy synced ticket token and asks to re-enter it if this device has none.
+- Ticket submission requires a verified HTTPS destination, is deduplicated with an Idempotency-Key and keeps the draft on uncertain outcomes.
+
 ## [0.8.0] — 2026-05-25
 
 ### Changed

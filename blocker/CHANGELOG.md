@@ -4,6 +4,15 @@ All notable changes to Blocker are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project
 uses [Semantic Versioning](https://semver.org/).
 
+## [0.13.1] — 2026-12-15
+
+### Fixed
+
+- Policy `.reg` exports delete their list keys first, so importing a shorter list replaces the old one instead of merging (stale sites stayed allowed).
+- Rules reconcile on policy, access and storage changes and keep working rules if a replacement fails; the popup shows a degraded state with retry.
+- Timed sessions commit together, expire exactly once and survive rejected audit writes; current-site exceptions are explicit and respect managed locks.
+- Activity logs keep hosts only, are capped (200 attempts / 500 events) and are excluded from sync and default backups.
+
 ## [0.13.0] — 2026-05-25
 
 ### Changed

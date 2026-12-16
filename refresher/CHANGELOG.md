@@ -4,6 +4,14 @@ All notable changes to Refresher are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project
 uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.2] — 2026-12-15
+
+### Fixed
+
+- Every reload rechecks consent, audio and navigation; delayed retries are invalidated on stop or rearm.
+- Target changes are serialized and alarm failures reconciled; live schedules are scoped to the browser session with explicit reconnection.
+- 30-second minimum only on Chromium 120+, 60 seconds elsewhere; scroll access stays a local preference.
+
 ## [1.0.1] — 2026-05-26
 
 ### Security

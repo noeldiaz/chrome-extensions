@@ -4,6 +4,14 @@ All notable changes to Picker are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project
 uses [Semantic Versioning](https://semver.org/).
 
+## [0.13.1] — 2026-12-15
+
+### Fixed
+
+- Popup tabs give one Tab stop on open; favorites notices and Retry are localized and Retry names its color.
+- Favorites never evict or rename on star or import; oversized palettes are refused whole under the sync item limit.
+- Copy feedback appears only after a successful clipboard write; page scanning waits for Scan this page.
+
 ## [0.13.0] — 2026-05-25
 
 ### Changed
