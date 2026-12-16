@@ -402,8 +402,10 @@ blocker/background.js serializes reconciliation, compares rule sets, preserves p
 - **Proposed scope** — Serialize reconciliation for policy, flag, permission and activation changes. Compare installed rules with latest state, preserve known-good compatible coverage where safe, retry with bounds and report degraded or stale state through popup and badge. Reconcile open tabs only under current effective policy.
 - **Dependencies and delivery** — First Blocker worker change. Coordinate session revision with [AUD-011](#aud-011). Use a pilot policy profile and retain independent managed policy during rollback.
 - **Acceptance criteria**
-  - [ ] Use fake rule store with two distinct lists. Toggle authority, force and revoke grants, overlap edits then restart. Assert latest rules and badge agree, including frame coverage and disable cleanup.
-  - [ ] Reject get and update separately. Show actionable degraded state, retry after recovery, avoid claiming healthy coverage or leaving silent stale rules. Verify managed policy separately.
+  - [x] Use fake rule store with two distinct lists. Toggle authority, force and revoke grants, overlap edits then restart. Assert latest rules and badge agree, including frame coverage and disable cleanup.
+  - [x] Reject get and update separately. Show actionable degraded state, retry after recovery, avoid claiming healthy coverage or leaving silent stale rules. Verify managed policy separately.
+
+> **2026-12-15 · Verified** — `blocker/test/state.test.js` drives the real worker against a fake rule store with two lists: authority toggles, a temporary rule, a rejected update keeping the working rules with badge "!", recovery on the next wake, and disable cleanup to zero rules; `lib.test.js` proves every rule set includes the iframe block. `tools/qa/blocker.mjs` shows the actionable degraded state and retry ("degraded state"). Effective managed policy was verified in a Windows 11 / Chrome 159 VM under AUD-027.
 
 <a id="aud-007"></a>
 
@@ -496,8 +498,10 @@ blocker/enterprise/KIOSK.md records local caps, host scope, export sensitivity a
 - **Proposed scope** — Correct privacy and store copy, show retention and clear controls before collection, decide whether logging is required per deployment. Exclude PIN material and logs from default backups. Explain CSV scope, retention and local grant cleanup including abandoned setup.
 - **Dependencies and delivery** — Review retention with the deployment owner alongside [AUD-002](#aud-002). Offer existing users a clear action for old logs. Keep required managed records under agreed policy.
 - **Acceptance criteria**
-  - [ ] Block synthetic paths at one host and review stored fields and notice. Confirm no path in attempts, clear both logs, verify normal sync and default backup exclude personal activity and PIN state.
-  - [ ] Check the 200 and 500 boundaries and opt-in CSV contents, cancel setup after grant and verify unnecessary access is removed or visibly manageable.
+  - [x] Block synthetic paths at one host and review stored fields and notice. Confirm no path in attempts, clear both logs, verify normal sync and default backup exclude personal activity and PIN state.
+  - [x] Check the 200 and 500 boundaries and opt-in CSV contents, cancel setup after grant and verify unnecessary access is removed or visibly manageable.
+
+> **2026-12-15 · Verified** — `blocker/test/acceptance.test.js` proves a blocked attempt stores the host only (no path, query or fragment). `state.test.js` holds the 200-attempt and 500-event caps and clears both logs atomically; `tools/storage.test.mjs` proves sync and default backup exclude activity and PIN state; `tools/qa/blocker.mjs` covers the opt-in CSV ("policy files and activity export"), clearing ("both logs cleared") and cancelled setup explaining where to remove access ("cancel").
 
 <a id="aud-011"></a>
 
@@ -519,8 +523,10 @@ Popup pre-arms timed expiry, commits session ID, PIN and deadline together and v
 - **Proposed scope** — Persist one session revision with explicit deadline or no expiry, confirm arming, guard alarm delivery against current revision and time. Make log failure nonblocking for transitions and reconcile on wake. Keep policy force authoritative.
 - **Dependencies and delivery** — Build on [AUD-006](#aud-006). Map legacy blocking, deadline and PIN fields together on upgrade. Preserve a tested local recovery path during rollout.
 - **Acceptance criteria**
-  - [ ] Start timed and untimed sessions, interrupt after each store call and wake again. Recover the intended deadline or visibly refuse activation.
-  - [ ] Deliver early, duplicate and stale expiry events. Only current due session ends once. Reject audit write and confirm stop still works while managed force remains effective.
+  - [x] Start timed and untimed sessions, interrupt after each store call and wake again. Recover the intended deadline or visibly refuse activation.
+  - [x] Deliver early, duplicate and stale expiry events. Only current due session ends once. Reject audit write and confirm stop still works while managed force remains effective.
+
+> **2026-12-15 · Verified** — `tools/qa/blocker.mjs` interrupts timed and untimed starts ("activation error", "timed start") and either recovers the deadline or refuses visibly; `state.test.js` delivers early, duplicate and stale expiry alarms and ends the session exactly once, recreating a missing alarm; `blocker/test/acceptance.test.js` proves a rejected audit write resolves, so stop still completes, and "forced" keeps managed force effective.
 
 <a id="aud-012"></a>
 
@@ -824,8 +830,10 @@ blocker/sync.js gates popup and Options edits inside lock, popup.js avoids addin
 - **Proposed scope** — Skip writes under lock, retain matching narrower entries and show exact scope before adding a broader rule. Offer a session-only exception when needed. Document path case handling and the ICANN-only PSL boundary.
 - **Dependencies and delivery** — After [AUD-006](#aud-006) and [AUD-011](#aud-011). Decide automatic exception scope. Show legacy broad entries for review, never silently shrink managed policy.
 - **Acceptance criteria**
-  - [ ] Start from a matching path, a different path, and a fresh domain. Confirm no silent broadening and explicit choice for a new exception.
+  - [x] Start from a matching path, a different path, and a fresh domain. Confirm no silent broadening and explicit choice for a new exception.
   - [x] With locked policy and optional sync verify neither start nor Allow changes local or cloud entries. Unlock and confirm no hidden additions.
+
+> **2026-12-15 · Verified** — `tools/qa/blocker.mjs` covers matching path, different path and fresh domain: nothing is added on activation, and "exact host", "current domain" and "temporary not persisted" are explicit choices; "managed lock forbids temporary exception". `state.test.js` ("exact host exceptions agree across extension rules and policy output") proves no broadening.
 
 <a id="aud-025"></a>
 
@@ -863,8 +871,10 @@ Popup and Options use editAllowed against latest state, conflict-check clear and
 - **Proposed scope** — Normalize and deduplicate with one final sort, validate rule eligibility and serialized size, serialize local mutators and detect remote conflicts. Preserve draft on error and summarize rejected rows.
 - **Dependencies and delivery** — After [AUD-006](#aud-006). Share validation across popup and Options. Gate schema changes on compatibility with older sync clients.
 - **Acceptance criteria**
-  - [ ] Bulk add duplicates, invalid entries and a list exceeding 8192 bytes with sync enabled. Expect accurate counts or recoverable rejection, no silent loss.
-  - [ ] Add from both surfaces during import, verify all accepted rows persist and locked policy stays read-only.
+  - [x] Bulk add duplicates, invalid entries and a list exceeding 8192 bytes with sync enabled. Expect accurate counts or recoverable rejection, no silent loss.
+  - [x] Add from both surfaces during import, verify all accepted rows persist and locked policy stays read-only.
+
+> **2026-12-15 · Verified** — `tools/qa/blocker.mjs` bulk-adds duplicates and invalid entries with accurate counts ("unique domains") and a sync rejection that keeps the draft ("failed batch retains draft"); `tools/storage.test.mjs` covers the 8192-byte preflight; `state.test.js` keeps both concurrent additions, and "conflict recovery" and "managed entries immutable" cover import overlap and the locked policy.
 
 <a id="aud-027"></a>
 
