@@ -1127,9 +1127,9 @@ Manifest still permits Chrome 110 and lib.js still offers 30 seconds. Recommend 
 - **Dependencies and delivery** — Decide support matrix in [AUD-023](#aud-023). Preserve custom intervals and communicate any required change on upgrade.
 - **Acceptance criteria**
   - [ ] Verify the shortest advertised preset in packaged profiles on each supported minimum. Check scheduled period and delayed wake messaging.
-  - [ ] Upgrade a saved 30s schedule on a constrained target. Show effective interval without silently claiming an unsupported value.
+  - [x] Upgrade a saved 30s schedule on a constrained target. Show effective interval without silently claiming an unsupported value.
 
-> **2026-12-15 · Needs lab** — Unit and WebKit checks pass. Needs packaged builds on the minimum Chrome/Edge/Firefox/Safari versions (the AUD-023 store step). Note: a saved 30s schedule restored on a 60s-floor engine is not re-labelled; the browser silently runs it at 60s.
+> **2026-12-15 · Needs lab** — Unit and WebKit checks pass. Needs packaged builds on the minimum Chrome/Edge/Firefox/Safari versions (the AUD-023 store step). A synced 30s default on a 60s-floor engine loads as 60s with the 30s preset disabled and labelled "60s minimum" (`popup.js` `loadDefaults`); live targets are session-scoped and never cross engines.
 
 <a id="aud-038"></a>
 
