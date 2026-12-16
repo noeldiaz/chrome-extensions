@@ -34,7 +34,9 @@ try {
     p.on("pageerror", (e) => errors.push(e.message));
     const go = async (target) => {
       await p.goto(origin + target + ".html");
-      await p.waitForFunction(() => !document.body.classList.contains("invisible"));
+      // A fresh profile loads Blocker's managed policy (managed_schema) for a few
+      // seconds before chrome.storage.managed.get first resolves.
+      await p.waitForFunction(() => !document.body.classList.contains("invisible"), null, { timeout: 20000 });
     };
     const dismiss = async (action) => {
       const dialog = p.locator('[role="dialog"]:visible');
