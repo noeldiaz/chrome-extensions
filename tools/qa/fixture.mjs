@@ -27,6 +27,11 @@ export function install({ seed, manifest, messages }) {
     opened: [],
   });
   const { fail } = fixture;
+  // Real chrome.storage returns object keys sorted (base::Value dicts).
+  const sorted = (v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])]))
+      : Array.isArray(v) ? v.map(sorted) : v;
   const area = (name) => {
     const data = (seed[name] ??= {});
     return {
@@ -46,8 +51,8 @@ export function install({ seed, manifest, messages }) {
         const delta = {};
         for (const [k, v] of Object.entries(values)) {
           if (JSON.stringify(data[k]) === JSON.stringify(v)) continue;
-          delta[k] = { oldValue: data[k], newValue: v };
-          data[k] = structuredClone(v);
+          delta[k] = { oldValue: data[k], newValue: sorted(structuredClone(v)) };
+          data[k] = sorted(structuredClone(v));
         }
         if (Object.keys(delta).length) queueMicrotask(() => changed.fire(delta, name));
       },

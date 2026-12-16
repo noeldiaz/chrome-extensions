@@ -43,5 +43,5 @@ Run `node tools/qa/compatibility.mjs dist` after building all targets with Playw
 
 ## Real-profile check (QRmaker)
 
-`node build.mjs chrome qrmaker && node tools/qa/qrmaker-profile.mjs` loads the packaged QRmaker in a real Chromium profile: logo removal and default changes reach an open popup, a legacy local preset remaps and survives a browser restart, and two editors save disjoint presets without losing the default. The storage double in `fixture.mjs` keeps insertion order; real Chrome storage returns object keys sorted, so compare stored objects by value, never by `JSON.stringify` order.
+`node build.mjs chrome qrmaker && node tools/qa/qrmaker-profile.mjs` loads the packaged QRmaker in a real Chromium profile: logo removal and default changes reach an open popup, a legacy local preset remaps and survives a browser restart, and two editors save disjoint presets without losing the default. Real Chrome storage returns object keys sorted, and the storage double in `fixture.mjs` does the same, so compare stored objects by value, never by `JSON.stringify` order.
 
