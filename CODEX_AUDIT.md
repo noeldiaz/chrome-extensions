@@ -781,6 +781,9 @@ build.mjs gates supported names, version alignment, drift, lint, tests and CSS b
 
 </details>
 
+
+> **2026-12-15 · Partly verified** — Unpacked in-place upgrades in Chromium 158 (`tools/qa/upgrade.mjs`): all six from `48bd943` and Refresher from the published `refresher-v1.0.1`, each with sync off and on. Seeded settings survived byte for byte; every page started without errors; the only new keys are the `enforcementFailed` / `scheduleFailed` health flags set to false. Packaged pages also pass on Firefox 159 and WebKit 27.2 (`compatibility.mjs`). Still open: signed store packages at the declared minimum versions. No manifest version has been bumped since `48bd943`; the stores require that before any update ships.
+
 - **Tracking** — Open · risk · P2 · Delivery · medium effort · release engineering and documentation. Medium, deployment or timing determines the realized impact. Applies to Blocker, Picker, QRmaker, Refresher, Screener, Timer.
 - **Source locations** — [build.mjs L86](build.mjs#L86), [build.mjs L94](build.mjs#L94), [build.mjs L113](build.mjs#L113).
 - **Evidence** — Root build.mjs buildCss catches all failures and copyExt uses a denylist. With npm unavailable the Chrome build warned six times, emitted all folders and exited zero. Clean builds matched checked-in CSS, but each ignored Chrome output differed from fresh bytes. No tracked CI gate. Tailwind 4.3.0 output uses OKLCH and the declared Firefox 121 floor precedes framework support, as do Chrome floors except Screener. See [Tailwind browser support](https://tailwindcss.com/docs/compatibility).

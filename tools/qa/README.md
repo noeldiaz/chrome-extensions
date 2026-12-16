@@ -27,6 +27,10 @@ npm --prefix tools/qa run coverage
 
 After building, run `node tools/qa/packaged.mjs dist/chrome` from the repository root. You can also pass the directory containing six extracted Chrome packages. This separate test opens unpacked extensions in a disposable offline Chromium profile. It exercises real keyboard events, restores synthetic settings and removes test records from that profile. It does not contribute counters to the instrumented runs.
 
+## Upgrade check
+
+`node tools/qa/upgrade.mjs <app> <old-checkout> <off|on>` loads an older checkout of one extension unpacked (make one with `git worktree add <dir> <ref>`), seeds settings with sync off or on, swaps the current source into the same folder so the ID is kept, and reloads it as an update. It prints the storage diff and fails if a page stays hidden or reports an error. It does not replace signed store upgrades.
+
 ## Scope and isolation
 
 The runner inventories JavaScript before execution and includes zero-hit files, build scripts, generators, lint configuration, generated modules and bundled runtime code. It verifies the shared copies byte for byte and groups their counters under the canonical source. Dependency installations, distribution folders, store artwork, test programs and this harness sit outside the application denominator. The Python check measures the repository's only Python utility. JSON, styles, translations, markup and images have no JavaScript counters.
