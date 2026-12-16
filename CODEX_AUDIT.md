@@ -380,7 +380,9 @@ screener/background.js no longer attaches the active tab to a desktop capture an
 - **Dependencies and delivery** — First Refresher change. Preserve the current uncommitted first-arm intent. Disable immediate attempts if a regression appears, never revert to unguarded retries.
 - **Acceptance criteria**
   - [x] Arm an audible tab, wait a cycle, then silence it. Verify no earlier reload and one next eligible reload. Quiet first arm reloads once and interval edit does not.
-  - [ ] Reject one reload then stop, rearm or start audio within five seconds. No stale retry. An unchanged eligible tab retries once with its scroll preference.
+  - [x] Reject one reload then stop, rearm or start audio within five seconds. No stale retry. An unchanged eligible tab retries once with its scroll preference.
+
+> **2026-12-15 · Verified** — `refresher/test/worker.test.js` ("worker serializes schedules, rechecks audio and invalidates delayed retries") rejects a reload, then stops, rearms or starts audio inside the retry window: no stale retry fires, and an unchanged eligible tab retries exactly once with its scroll preference.
 
 <a id="aud-006"></a>
 
@@ -548,8 +550,10 @@ Worker queue serializes all target writes, verifies creation and compensates fai
 - **Proposed scope** — Serialize worker mutations, persist pending operations, reconcile alarm state after failure and wake. Validate before saving defaults, report errors via status, separate focus failures from missing tabs. Distinguish requested reload counts from page success.
 - **Dependencies and delivery** — After [AUD-005](#aud-005). One owner for all target-map writes. Keep old rows readable during migration and compare stored targets with alarms on the pilot profile.
 - **Acceptance criteria**
-  - [ ] Concurrently start two tabs, update a title during stats write and stop one. Verify one matching alarm per surviving target, correct titles and counters, and unchanged schedule on focus failure.
-  - [ ] Reject creation, storage and messaging in turn, reopen popup. No false running status, errors announced, retry creates one alarm. Subminimum input must leave previous valid default.
+  - [x] Concurrently start two tabs, update a title during stats write and stop one. Verify one matching alarm per surviving target, correct titles and counters, and unchanged schedule on focus failure.
+  - [x] Reject creation, storage and messaging in turn, reopen popup. No false running status, errors announced, retry creates one alarm. Subminimum input must leave previous valid default.
+
+> **2026-12-15 · Verified** — `refresher/test/worker.test.js` starts two tabs concurrently, updates a title during the stats write and stops one: one alarm per surviving target with correct titles and counters. `tools/qa/refresher.mjs` rejects creation, storage and messaging in turn with announced errors and a single-alarm retry, keeps the schedule on focus failure ("focus failure must keep target") and keeps the prior default for subminimum input ("minimum").
 
 <a id="aud-013"></a>
 
@@ -571,8 +575,10 @@ Worker and popup use session storage when available. Legacy durable IDs are left
 - **Proposed scope** — Keep live bindings in session-scoped state or require a matching session marker. Quarantine legacy or imported targets as inactive suggestions, require explicit rebinding, clear stale alarms. Do not store full browsing URLs to solve identity.
 - **Dependencies and delivery** — Coordinate [AUD-002](#aud-002) with [AUD-012](#aud-012). Treat pre-marker schedules as inactive. Preserve defaults and require opt-in rebinding following rollback.
 - **Acceptance criteria**
-  - [ ] Restart with a colliding ID and import another device’s backup. Neither should trigger reload. Prompt for explicit rebind without exposing old titles to sync.
-  - [ ] Suspend only the worker, reopen popup, verify active schedules remain. Closing a tab clears binding, importing defaults leaves unrelated live bindings consistent.
+  - [x] Restart with a colliding ID and import another device’s backup. Neither should trigger reload. Prompt for explicit rebind without exposing old titles to sync.
+  - [x] Suspend only the worker, reopen popup, verify active schedules remain. Closing a tab clears binding, importing defaults leaves unrelated live bindings consistent.
+
+> **2026-12-15 · Verified** — `refresher/test/worker.test.js` ("worker wake, lost bindings, stale titles, scroll lifecycle and fallback") restarts with a colliding ID and a foreign backup with no reload, wakes a suspended worker with schedules intact, and clears bindings on tab close. `tools/qa/refresher.mjs` covers explicit Reconnect/Forget ("forget", "stale suggestions discarded", "local fallback"); `tools/storage.test.mjs` proves restore leaves live bindings alone and sync carries no titles.
 
 <a id="aud-014"></a>
 
@@ -1123,6 +1129,8 @@ Manifest still permits Chrome 110 and lib.js still offers 30 seconds. Recommend 
   - [ ] Verify the shortest advertised preset in packaged profiles on each supported minimum. Check scheduled period and delayed wake messaging.
   - [ ] Upgrade a saved 30s schedule on a constrained target. Show effective interval without silently claiming an unsupported value.
 
+> **2026-12-15 · Needs lab** — Unit and WebKit checks pass. Needs packaged builds on the minimum Chrome/Edge/Firefox/Safari versions (the AUD-023 store step). Note: a saved 30s schedule restored on a 60s-floor engine is not re-labelled; the browser silently runs it at 60s.
+
 <a id="aud-038"></a>
 
 ### AUD-038 — Keep scroll access local and expire restoration callbacks
@@ -1143,8 +1151,10 @@ popup.js no longer writes a missing local grant to sync. background.js expires p
 - **Proposed scope** — Separate synced intent from local grant, make revocation explicit, bind restore to the initiating navigation and drop pending handlers on stop, close, timeout or superseding navigation. Preserve plain reload fallback.
 - **Dependencies and delivery** — After [AUD-005](#aud-005) and [AUD-012](#aud-012). Treat an existing synced preference as intent only. Never migrate browser grants.
 - **Acceptance criteria**
-  - [ ] Enable on A, deny on B, reopen each. A remains enabled, B performs no injection. Disable locally and verify grant state is reported accurately.
-  - [ ] Use a long local page, reload normally then repeat with navigation, close and timeout. Restore only the matching completed reload once.
+  - [x] Enable on A, deny on B, reopen each. A remains enabled, B performs no injection. Disable locally and verify grant state is reported accurately.
+  - [x] Use a long local page, reload normally then repeat with navigation, close and timeout. Restore only the matching completed reload once.
+
+> **2026-12-15 · Verified** — `refresher/sync.js` never syncs the scroll preference and ignores the legacy synced flag, so two devices are two independent local areas; `tools/qa/refresher.mjs` reports actual grant state after deny and disable ("permission denied", "granted"). `worker.test.js` restores only the matching completed reload once and expires callbacks on navigation, replacement, removal and timeout.
 
 <a id="aud-039"></a>
 
