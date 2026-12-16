@@ -322,8 +322,10 @@ shared/backup.js, five options.js adapters and qrmaker/idb.js now preflight byte
 - **Proposed scope** — Check file.size before reading text, validate version and per-app keys before mutation, apply identical export and import byte limits. Use explicit selected sections, exclude secrets and live sessions by default. Separate cloud restore with consent. Stage a recoverable snapshot, verify commits and unwind failures across areas. For qrmaker/idb.js validate both lists before importAll and preserve omitted stores.
 - **Dependencies and delivery** — Land after [AUD-001](#aud-001). Agree on portable key contracts with [AUD-010](#aud-010), [AUD-013](#aud-013) and [AUD-016](#aud-016) owners during design. Keep schema-1 readers, stage one consumer first and preserve the prior snapshot through verification.
 - **Acceptance criteria**
-  - [ ] Run synthetic schema-1 round trips in each Options page with sync off and on. Verify no cloud reads in local-only export, no writes without separate consent, no dormant credentials. Test legacy choices and oversized or malformed sections before any clear.
-  - [ ] Reject local, sync and QR database writes separately, interrupt after staging and reopen. Original state must be recoverable, with actionable status and no false success. Confirm missing QR sections never erase existing rows.
+  - [x] Run synthetic schema-1 round trips in each Options page with sync off and on. Verify no cloud reads in local-only export, no writes without separate consent, no dormant credentials. Test legacy choices and oversized or malformed sections before any clear.
+  - [x] Reject local, sync and QR database writes separately, interrupt after staging and reopen. Original state must be recoverable, with actionable status and no false success. Confirm missing QR sections never erase existing rows.
+
+> **2026-12-15 · Verified** — `tools/storage.test.mjs` runs schema-1 round trips for Picker, Blocker, Refresher, Screener and QRmaker (Timer has no backup): local-only export reads no cloud area, restore never writes sync without separate consent, credentials are never imported, and legacy, oversized (32 MiB) and malformed sections are rejected before any clear. Local quota, interruption after staging and QR transaction aborts each reject with recoverable state (`recoverBackup`) and no false success; a backup with no QR history leaves existing rows alone. `tools/qa/packaged.mjs` opens each Options page from the built package.
 
 <a id="aud-003"></a>
 
@@ -797,8 +799,10 @@ shared/sync-core.js now locks local writes, checks item size and handles stale m
 - **Proposed scope** — Compare active and pending keys, preview source and conflicts before switching, document cloud persistence. Journal incomplete transitions, resolve absent keys deliberately, surface failures in Options. Preserve opt-in and per-app sync.js allowlists. Never merge credential pairs independently.
 - **Dependencies and delivery** — Agree on cloud precedence and per-profile opt-out wording. Reuse [AUD-002](#aud-002) validation where applicable. Roll out controller changes with one adapter first.
 - **Acceptance criteria**
-  - [ ] On two fake stores seed A, switch off, edit to D and reconnect to C. Verify informed choice, partial-key behavior and no surprise resurrection on disable. Confirm local-only live state never migrates.
-  - [ ] Inject seed, snapshot and flag failures then reopen. Report actual authority and pending effects, allow retry without overwriting later remote edits. Check six adapters.
+  - [x] On two fake stores seed A, switch off, edit to D and reconnect to C. Verify informed choice, partial-key behavior and no surprise resurrection on disable. Confirm local-only live state never migrates.
+  - [x] Inject seed, snapshot and flag failures then reopen. Report actual authority and pending effects, allow retry without overwriting later remote edits. Check six adapters.
+
+> **2026-12-15 · Verified** — `tools/storage.test.mjs` ("sync seeds once…", "explicit private export, cloud review…", "review permits other writers…") seeds A, switches off, edits to D and reconnects to C with a Device/Cloud/Cancel choice per differing key, keeps cloud-only keys, never resurrects on disable and never migrates local-only live state; seed, snapshot and flag failures report actual authority and retry without overwriting later remote edits. All six adapters use `shared/sync-core.js` (`tools/check-shared.mjs` proves no drift), and `compatibility.mjs` exercised review cancellation in all six interfaces.
 
 <a id="aud-023"></a>
 
@@ -815,6 +819,8 @@ build.mjs gates supported names, version alignment, drift, lint, tests and CSS b
 
 
 > **2026-12-15 · Partly verified** — Unpacked in-place upgrades in Chromium 158 (`tools/qa/upgrade.mjs`): all six from `48bd943` and Refresher from the published `refresher-v1.0.1`, each with sync off and on. Seeded settings survived byte for byte; every page started without errors; the only new keys are the `enforcementFailed` / `scheduleFailed` health flags set to false. Packaged pages also pass on Firefox 159 and WebKit 27.2 (`compatibility.mjs`). Still open: signed store packages at the declared minimum versions. No manifest version has been bumped since `48bd943`; the stores require that before any update ships.
+
+> **2026-12-15 · Build gate verified** — In a clean worktree, `node tools/check-shared.mjs` then `node build.mjs all` produced 24 outputs (568 files); a second build was byte-identical (SHA-256 of every file). No archives, tests or node_modules in `dist`. With npm removed from PATH the build stops with `spawnSync npm ENOENT` and writes nothing; `.zip` and `.tar.gz` files planted in an extension folder were excluded. Still open: launching at each declared minimum browser version (light and dark) and checking signed store packages, which needs version bumps and store uploads.
 
 - **Tracking** — Open · risk · P2 · Delivery · medium effort · release engineering and documentation. Medium, deployment or timing determines the realized impact. Applies to Blocker, Picker, QRmaker, Refresher, Screener, Timer.
 - **Source locations** — [build.mjs L86](build.mjs#L86), [build.mjs L94](build.mjs#L94), [build.mjs L113](build.mjs#L113).
