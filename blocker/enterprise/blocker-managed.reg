@@ -19,6 +19,8 @@ Windows Registry Editor Version 5.00
 
 ; Approved sites (base domains). Each entry allows that domain and all of its
 ; subdomains. These show in the popup as locked (no remove button).
+; Delete first so a shorter list replaces the old one (regedit merges).
+[-HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome\3rdparty\extensions\EXTENSION_ID_HERE\policy\allowedSites]
 [HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome\3rdparty\extensions\EXTENSION_ID_HERE\policy\allowedSites]
 "1"="exams.school.edu"
 "2"="school.edu"

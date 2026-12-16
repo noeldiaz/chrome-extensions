@@ -13,7 +13,6 @@ All 36 follow-up recommendations were approved. Of these, 33 are applied locally
 | Finding | Remaining verification | Risk |
 | --- | --- | --- |
 | [AUD-023](#aud-023) · All six | Run clean and upgrade installs at supported minimum versions with signed packages. Repeat on Firefox, native Safari and Edge. | Undetected compatibility or migration failures |
-| [AUD-027](#aud-027) · Blocker | Replace a longer policy with a shorter one and roll back both effective lists on a disposable managed Windows host. | Previously allowed sites may remain allowed |
 
 **Rollout order.** Check migrations, interruption, recovery and mixed-version sync in isolated profiles with synthetic records first. Keep the previous build and a verified profile copy. Check the three items above before distributing the affected targets. Test Screener against an authorized staging service that honors the retry key. Confirm physical capture, audio, notifications, assistive technology and delayed worker wake on supported systems. Release each product separately only after its checks pass. Stop on lost data, stale schedules, mismatched images or unintended disclosure. Recover from a tested profile copy without replaying old tab IDs, tokens, captures or submissions.
 
@@ -874,8 +873,10 @@ test/state.test.js reproduced residual entries in both lists with a three-to-one
 - **Proposed scope** — Before rollout compare a three-site then one-site export in a disposable policy fixture using the intended delivery tool. If stale rows survive, document owner-scoped replacement and recovery. Preserve unrelated corporate policy.
 - **Dependencies and delivery** — Before advising a managed deployment, verify ownership of policy namespaces with the administrator. Test replacements only in a disposable fixture.
 - **Acceptance criteria**
-  - [ ] Capture before/after effective browser and managed-extension lists with test domains. Compare to buildPolicyJson, including the separate blocklist prerequisite.
-  - [ ] Verify rollback restores prior policy and unrelated settings, record tool version and publish the supported procedure.
+  - [x] Capture before/after effective browser and managed-extension lists with test domains. Compare to buildPolicyJson, including the separate blocklist prerequisite.
+  - [x] Verify rollback restores prior policy and unrelated settings, record tool version and publish the supported procedure.
+
+> **2026-12-15 · Verified and fixed** — Windows 11 24H2 VM, Chrome 159, `reg import` of the UTF-8 file the Options page downloads. Confirmed: a one-site export over a three-site export left example.org and example.net in both `URLAllowlist` and Blocker's `allowedSites`, and `chrome://policy` applied them. `buildPolicyReg` and both templates now delete each owned list key (`[-key]`) right before rewriting it; re-run with the real generator left exactly one site in both lists, with an unrelated policy and the force/lock values intact. Rollback (remove Blocker's keys, re-import the `reg export` backup) restored the prior state exactly. Procedure in `blocker/enterprise/KIOSK.md`. GPO/MDM merge semantics remain the administrator's to check.
 
 <a id="aud-028"></a>
 

@@ -43,6 +43,8 @@ Windows Registry Editor Version 5.00
 ; before any page loads, with no service-worker timing gaps. Do not skip it — the
 ; extension's own blocking is a convenience layer on top, not a substitute.
 ; Block everything, then permit only approved destinations.
+; Delete first so a shorter list replaces the old one (regedit merges).
+[-HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome\URLBlocklist]
 [HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome\URLBlocklist]
 "1"="*"
 ; Block the pages a student would use to undo the lockdown.
@@ -50,6 +52,8 @@ Windows Registry Editor Version 5.00
 "3"="chrome://settings"
 "4"="chrome://policy"
 
+; Delete first so a shorter list replaces the old one (regedit merges).
+[-HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome\URLAllowlist]
 [HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome\URLAllowlist]
 ; Keep the new-tab page usable.
 "1"="chrome://newtab"

@@ -66,6 +66,39 @@ add/remove). Admin-pushed sites appear in the popup as **locked** rows.
    confirm the values are present and "OK". Blocker should be installed and not
    removable; `chrome://extensions` should offer no toggle for it.
 
+## Updating the list and rolling back
+
+`regedit` and `reg import` **merge** — on their own they never remove a value. The
+generated `.reg` and both templates therefore delete each list key they own
+(`[-…\URLAllowlist]`, `[-…\allowedSites]`, and `URLBlocklist` in the kiosk
+template) right before rewriting it, so importing a shorter list really replaces
+the old one. Nothing else under `Policies\Google\Chrome` is touched. Verified
+with `reg import` on Windows 11 24H2 and Chrome 159, 2026-12-15: a three-site
+export followed by a one-site export left exactly one site in both lists, and an
+unrelated policy survived both imports.
+
+Exports generated before 2026-12-15 lack the delete lines and leave old sites
+allowed. Delete the two keys by hand before importing a new list, or use a
+current export.
+
+**Rollback**, as an administrator:
+
+1. Before changing anything, back up the policy key:
+   `reg export "HKLM\SOFTWARE\Policies\Google\Chrome" before.reg /y`
+2. To undo, import a file that removes only Blocker's keys:
+
+   ```reg
+   Windows Registry Editor Version 5.00
+
+   [-HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome\URLAllowlist]
+   [-HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome\3rdparty\extensions\EXTENSION_ID_HERE]
+   ```
+
+3. Then `reg import before.reg`, and click **Reload policies** in `chrome://policy`.
+
+Group Policy and MDM tools apply their own replace or merge rules. Check how
+yours handles a shortened list before relying on it.
+
 ## Test it like a student would
 
 - Try incognito (Ctrl+Shift+N) → should be unavailable.

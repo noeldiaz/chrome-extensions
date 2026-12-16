@@ -113,25 +113,25 @@ test("locked lists, concurrent activity, rule rejection, stale and duplicate exp
   assert.equal(local.auditLog.filter((e) => e.type === "expire").length, 1);
 });
 
-test("a plain registry merge retains stale numbered entries in both lists", () => {
-  const registry = {};
-  function merge(domains) {
+test("importing a shorter export replaces both lists instead of merging", () => {
+  // regedit semantics: "[-key]" deletes the key, "[key]" opens it, values merge.
+  const registry = { "[other]": { 1: "kept" } };
+  function regImport(domains) {
     let section;
     for (const line of buildPolicyReg(domains, "test").split("\r\n")) {
-      if (line.startsWith("[")) section = line;
+      if (line.startsWith("[-")) delete registry["[" + line.slice(2)];
+      else if (line.startsWith("[")) section = line;
       const item = line.match(/^"(\d+)"="(.+)"$/);
       if (item) (registry[section] ??= {})[item[1]] = item[2];
     }
   }
-  merge(["a.test", "b.test", "c.test"]);
-  merge(["a.test"]);
+  regImport(["a.test", "b.test", "c.test"]);
+  regImport(["a.test"]);
   const expected = buildPolicyJson(["a.test"], "test");
-  assert.deepEqual(
-    Object.values(registry).map((v) => Object.values(v).at(-1)),
-    ["c.test", "c.test"],
-  );
-  assert.deepEqual(expected.chromePolicies.URLAllowlist, ["chrome://newtab", "a.test"]);
-  assert.deepEqual(expected.extensionManagedPolicy.policy.allowedSites, ["a.test"]);
+  const [, allowlist, sites] = Object.values(registry).map((v) => Object.values(v));
+  assert.deepEqual(allowlist, expected.chromePolicies.URLAllowlist);
+  assert.deepEqual(sites, expected.extensionManagedPolicy.policy.allowedSites);
+  assert.deepEqual(registry["[other]"], { 1: "kept" });
 });
 
 test("malformed hosts and public suffixes are handled without an overbroad match", async () => {

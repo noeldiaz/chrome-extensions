@@ -262,6 +262,11 @@ test("buildPolicyReg emits URLAllowlist + managed config for the extension id", 
   assert.match(reg, /"forceBlocking"=dword:00000001/);
   assert.match(reg, /"lockAllowlist"=dword:00000001/);
   assert.match(reg, /\\policy\\allowedSites]/);
+  // each owned list is deleted right before it is rewritten, so a shorter
+  // export replaces the old entries instead of merging over them
+  assert.match(reg, /\[-HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Google\\Chrome\\URLAllowlist]\r\n\[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Google\\Chrome\\URLAllowlist]/);
+  assert.match(reg, /\[-[^\]]+\\policy\\allowedSites]\r\n\[[^\]]+\\policy\\allowedSites]/);
+  assert.equal(reg.match(/\[-/g).length, 2);
   // CRLF line endings (what regedit expects)
   assert.ok(reg.includes("\r\n"));
 });
