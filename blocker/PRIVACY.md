@@ -1,29 +1,10 @@
 # Privacy Policy — Blocker
 
-_Last updated: 2026-05-25_
+Updated December 12, 2026
 
-Blocker does **not** collect, transmit, sell, or share any personal data.
+Blocker makes local navigation decisions. It sends no activity to a developer service. While enabled it inspects destinations and keeps up to 200 blocked hostnames with times and 500 session events on this device. Session events can include duration and the method used to stop blocking. The blocked-host log excludes paths and query strings. Older records are discarded at the limit. Use Options → Log → Clear log to remove history.
 
-## What it stores
-
-The extension stores the following **locally** in your browser
-(`chrome.storage.local`):
-
-- Your allowlist — the base domains you allow.
-- Whether blocking is currently on.
-- Your theme (light/dark) preference.
-
-By default this data never leaves your device. There are no servers, no
-analytics, no tracking, and the extension itself makes no network requests of any
-kind.
-
-## How blocking works
-
-When blocking is on, Blocker watches your top-level navigations (via the
-`webNavigation` API) and, if the destination isn't on your allowlist, replaces it
-with the extension's own block page. The URLs you navigate to are inspected
-in-browser, in the moment, only to make that allow/block decision — they are
-**not** logged, stored, or transmitted anywhere.
+Settings include allowed sites and path rules, blocking state and deadline, a temporary exception, theme, block message and PIN verification data. Session PIN verification ends when the session stops. A master verifier can persist. Ordinary JSON backups exclude logs and PIN material. Opting into the extra export includes activity and the master verifier in readable JSON. CSV exports also expose activity. Protect exported files and remove them separately.
 
 ## Sync across devices (optional)
 

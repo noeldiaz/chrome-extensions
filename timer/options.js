@@ -1,7 +1,8 @@
+import { chooseSettings } from "./sync-core.js";
 import { localize, t } from "./i18n.js";
 import { initTheme } from "./theme.js";
 import { ALERT_DEFAULTS, TIMER_PRESETS, hmsToMs } from "./lib.js";
-import { isSyncOn, setSyncEnabled, syncGet, syncSet } from "./sync.js";
+import { isSyncOn, setSyncEnabled, syncGet, syncSet, syncUpdate, SYNC_KEYS } from "./sync.js";
 import { playChime, CHIME_DEFAULT, VOLUME_DEFAULT } from "./chimes.js";
 
 localize();
@@ -71,7 +72,9 @@ const presetError = document.getElementById("preset-error");
 const PRESET_CAP = 8;
 let presets = []; // mirrors state.timerPresets — edited in place, then persisted
 
+let revision = 0;
 async function load() {
+  const version = ++revision;
   const {
     clockStyle, clockFormat, clockSeconds, clockNumerals, clockDate,
     swHundredths, swTrim: swTrimVal,
@@ -96,6 +99,7 @@ async function load() {
     chimeVolume: VOLUME_DEFAULT,
     alerts: { ...ALERT_DEFAULTS },
   });
+  if (version !== revision) return;
   const a = { ...ALERT_DEFAULTS, ...alerts };
   for (const r of document.querySelectorAll('input[name="clockStyle"]')) r.checked = r.value === clockStyle;
   for (const r of document.querySelectorAll('input[name="clockFormat"]')) r.checked = r.value === clockFormat;
@@ -118,27 +122,52 @@ async function load() {
   renderPresets();
 }
 
-const saveAlerts = () =>
-  syncSet({ alerts: { sound: sound.checked, flash: flash.checked, notify: notify.checked } });
+const writeError = document.getElementById("writeError");
+const retrySettings = document.getElementById("retrySettings");
+const unsaved = new Map();
+async function attempt(key, write) {
+  unsaved.set(key, write);
+  try {
+    await write();
+    if (unsaved.get(key) === write) unsaved.delete(key);
+  } catch { /* Keep the write until a retry or a newer change succeeds. */ }
+  writeError.hidden = !unsaved.size;
+}
+retrySettings.onclick = () => {
+  for (const [key, write] of unsaved) attempt(key, write);
+};
+const save = patch => attempt(Object.keys(patch)[0], () => syncSet(patch));
+function saveAlerts({ target }) {
+  const key = target === sound ? "sound" : target === flash ? "flash" : "notify";
+  const value = target.checked;
+  return attempt(key, () => syncUpdate({ alerts: ALERT_DEFAULTS }, ({ alerts }) =>
+    ({ alerts: { ...ALERT_DEFAULTS, ...alerts, [key]: value } })));
+}
+
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if ("syncEnabled" in changes) syncToggleEl.checked = await isSyncOn();
+  else if (!SYNC_KEYS.some(k => k in changes) || area !== (await isSyncOn() ? "sync" : "local")) return;
+  await load();
+});
 
 for (const r of document.querySelectorAll('input[name="clockStyle"]')) {
-  r.addEventListener("change", () => r.checked && syncSet({ clockStyle: r.value }));
+  r.addEventListener("change", () => r.checked && save({ clockStyle: r.value }));
 }
 for (const r of document.querySelectorAll('input[name="clockFormat"]')) {
-  r.addEventListener("change", () => r.checked && syncSet({ clockFormat: r.value }));
+  r.addEventListener("change", () => r.checked && save({ clockFormat: r.value }));
 }
 for (const r of document.querySelectorAll('input[name="timerStyle"]')) {
-  r.addEventListener("change", () => r.checked && syncSet({ timerStyle: r.value }));
+  r.addEventListener("change", () => r.checked && save({ timerStyle: r.value }));
 }
-seconds.addEventListener("change", () => syncSet({ clockSeconds: seconds.checked }));
-numbers.addEventListener("change", () => syncSet({ clockNumerals: numbers.checked }));
-dateLine.addEventListener("change", () => syncSet({ clockDate: dateLine.checked }));
-hundredths.addEventListener("change", () => syncSet({ swHundredths: hundredths.checked }));
-swTrim.addEventListener("change", () => syncSet({ swTrim: swTrim.checked }));
-timerNumbers.addEventListener("change", () => syncSet({ timerNumerals: timerNumbers.checked }));
-timerBadge.addEventListener("change", () => syncSet({ timerBadge: timerBadge.checked }));
-trim.addEventListener("change", () => syncSet({ timerTrim: trim.checked }));
-overtime.addEventListener("change", () => syncSet({ timerOvertime: overtime.checked }));
+seconds.addEventListener("change", () => save({ clockSeconds: seconds.checked }));
+numbers.addEventListener("change", () => save({ clockNumerals: numbers.checked }));
+dateLine.addEventListener("change", () => save({ clockDate: dateLine.checked }));
+hundredths.addEventListener("change", () => save({ swHundredths: hundredths.checked }));
+swTrim.addEventListener("change", () => save({ swTrim: swTrim.checked }));
+timerNumbers.addEventListener("change", () => save({ timerNumerals: timerNumbers.checked }));
+timerBadge.addEventListener("change", () => save({ timerBadge: timerBadge.checked }));
+trim.addEventListener("change", () => save({ timerTrim: trim.checked }));
+overtime.addEventListener("change", () => save({ timerOvertime: overtime.checked }));
 sound.addEventListener("change", saveAlerts);
 flash.addEventListener("change", saveAlerts);
 notify.addEventListener("change", saveAlerts);
@@ -147,22 +176,28 @@ notify.addEventListener("change", saveAlerts);
 // Preview plays through a one-shot AudioContext (the click counts as the user
 // gesture some engines require). Its volume tracks the slider live, so dragging
 // while previewing reflects the new level on the next click.
+const soundNote = document.createElement("p");
+soundNote.className = "text-xs text-red-500";
+soundNote.setAttribute("role", "status");
+chimePreview.parentElement.after(soundNote);
+const unavailable = () => { soundNote.textContent = "Background sound unavailable. Enable system notifications under General for alerts with Timer closed."; };
+if (!chrome.offscreen) unavailable();
 let previewCtx = null;
-chimeSelect.addEventListener("change", () => syncSet({ chime: chimeSelect.value }));
+chimeSelect.addEventListener("change", () => save({ chime: chimeSelect.value }));
 chimeVolume.addEventListener("change", () => {
   const v = Math.max(0, Math.min(1, (Number(chimeVolume.value) || 0) / 100));
-  syncSet({ chimeVolume: v });
+  save({ chimeVolume: v });
 });
-chimePreview.addEventListener("click", () => {
+chimePreview.addEventListener("click", async () => {
   try {
     const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
+    if (!Ctx) return unavailable();
     previewCtx ||= new Ctx();
-    previewCtx.resume?.();
+    await previewCtx.resume?.();
     const v = Math.max(0, Math.min(1, (Number(chimeVolume.value) || 0) / 100));
     playChime(previewCtx, { chime: chimeSelect.value, volume: v });
   } catch {
-    /* preview unavailable — the chime still rings at countdown end */
+    unavailable();
   }
 });
 
@@ -219,7 +254,7 @@ function renderPresets() {
 }
 
 function persistPresets() {
-  syncSet({ timerPresets: [...presets] });
+  save({ timerPresets: [...presets] });
 }
 
 function removePreset(sec) {
@@ -269,11 +304,11 @@ const syncToggleEl = document.getElementById("syncToggle");
 syncToggleEl.addEventListener("change", async (e) => {
   const on = e.target.checked;
   try {
-    await setSyncEnabled(on);
+    if (await setSyncEnabled(on, chooseSettings) === false) { e.target.checked = !on; return; }
     location.reload();
   } catch (err) {
     e.target.checked = !on; // revert (e.g. over the sync quota)
-    console.error(t("optSyncErr", String(err?.message || err)));
+    alert(t("optSyncErr", String(err?.message || err)));
   }
 });
 

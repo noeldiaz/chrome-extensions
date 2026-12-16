@@ -1,11 +1,11 @@
-import { shouldBlock, isHttpUrl, hostFromUrl, effectiveAllowed, buildDnrRules } from "./lib.js";
+import { shouldBlock, isHttpUrl, effectiveAllowed, buildDnrRules } from "./lib.js";
 import { syncGet } from "./sync.js";
-import { logEvent } from "./audit.js";
+import { storageLock } from "./sync-core.js";
+import { logBlocked, logEvent, stopped } from "./audit.js";
 
 const BLOCKED_PAGE = "blocked.html";
 const BADGE_COLOR = "#dc2626"; // red-600 — blocking is active
 const EXPIRY_ALARM = "blockExpiry"; // fires when a timed session ends
-const LOG_CAP = 200; // most recent blocked attempts kept for proctor review
 
 // Admin policy pushed via chrome.storage.managed (Windows registry / GPO). Empty
 // when the machine is unmanaged. See schema.json + KIOSK.md.
@@ -22,9 +22,10 @@ async function managedPolicy() {
 // user's is dropped when the admin locks the allowlist).
 async function state() {
   const policy = await managedPolicy();
-  const { blocking = false } = await chrome.storage.local.get({ blocking: false });
+  const { blocking = false, sessionRule } = await chrome.storage.local.get({ blocking: false, sessionRule: null });
   const { allowed: userAllowed = [] } = await syncGet({ allowed: [] });
-  const allowed = effectiveAllowed(policy.allowedSites, userAllowed, policy.lockAllowlist);
+  const temporary = blocking && sessionRule && !policy.forceBlocking ? [sessionRule] : [];
+  const allowed = effectiveAllowed(policy.allowedSites, [...userAllowed, ...temporary], policy.lockAllowlist);
   return { blocking: blocking || !!policy.forceBlocking, allowed };
 }
 
@@ -34,8 +35,9 @@ function blockedUrl() {
 
 // Badge "ON" in red while blocking, cleared otherwise. The color setters aren't
 // in every engine (Safari styles badges itself), so call them only when present.
-async function setBadge(blocking) {
-  await chrome.action.setBadgeText?.({ text: blocking ? "ON" : "" });
+async function setBadge(blocking, healthy) {
+  await chrome.storage.local.set({ enforcementFailed: !healthy }).catch(() => {});
+  await chrome.action.setBadgeText?.({ text: !healthy ? "!" : blocking ? "ON" : "" });
   if (blocking) {
     await chrome.action.setBadgeBackgroundColor?.({ color: BADGE_COLOR });
     await chrome.action.setBadgeTextColor?.({ color: "#ffffff" });
@@ -53,45 +55,24 @@ function redirect(tabId) {
 // data: URLs and already-open tabs, which DNR doesn't). Dynamic rules persist
 // across restarts, so the lockdown holds even before the worker wakes. No-op on
 // engines without DNR (older Safari/Firefox), where the backstop carries it.
-async function applyDnr() {
-  if (!chrome.declarativeNetRequest?.updateDynamicRules) return;
-  const { blocking, allowed } = await state();
-  let existing = [];
-  try {
-    existing = await chrome.declarativeNetRequest.getDynamicRules();
-  } catch {
-    return;
-  }
-  const removeRuleIds = existing.map((r) => r.id);
-  const addRules = blocking ? buildDnrRules(allowed) : [];
-  try {
-    await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules });
-  } catch {
-    // Host access not yet granted, or a rule the engine rejected. Don't leave a
-    // half-applied set (a stale catch-all with no allow rules would block even
-    // approved sites) — clear all dynamic rules and let the webNavigation
-    // backstop enforce the correct allow/block. Rules retry on the next change.
-    try {
-      const stale = await chrome.declarativeNetRequest.getDynamicRules();
-      if (stale.length) await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: stale.map((r) => r.id) });
-    } catch {
-      /* nothing more we can do here; backstop carries enforcement */
-    }
-  }
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.keys(value).sort().map(k => [k, canonical(value[k])]));
 }
 
-// Append a blocked attempt to a capped, newest-first local log (for a proctor to
-// review). Collapses immediate repeats of the same host so one stubborn page
-// doesn't flood the list. Local only — never synced.
-async function logBlocked(url) {
-  const host = hostFromUrl(url);
-  if (!host) return;
-  const { blockedLog = [] } = await chrome.storage.local.get({ blockedLog: [] });
-  const last = blockedLog[0];
-  if (last && last.host === host && Date.now() - last.ts < 2000) return;
-  blockedLog.unshift({ host, ts: Date.now() });
-  if (blockedLog.length > LOG_CAP) blockedLog.length = LOG_CAP;
-  await chrome.storage.local.set({ blockedLog });
+async function applyDnr({ blocking, allowed }) {
+  const api = chrome.declarativeNetRequest;
+  if (!api?.updateDynamicRules) return !blocking;
+  const addRules = blocking ? buildDnrRules(allowed) : [];
+  const current = await api.getDynamicRules();
+  current.sort((a, b) => a.id - b.id);
+  addRules.sort((a, b) => a.id - b.id);
+  if (JSON.stringify(canonical(current)) !== JSON.stringify(canonical(addRules))) {
+    // Atomic replacement. A failed update must preserve the prior rules.
+    await api.updateDynamicRules({ removeRuleIds: current.map(r => r.id), addRules });
+  }
+  return !blocking || chrome.permissions.contains({ origins: ["http://*/*", "https://*/*"] });
 }
 
 // Backstop to the DNR layer: gate top-frame navigations from the service worker
@@ -121,8 +102,9 @@ chrome.webNavigation.onBeforeNavigate.addListener(async (details) => {
 
 // When blocking turns on, send already-open disallowed tabs to the block page,
 // so enabling it actually restricts the current session (not just future nav).
-async function sweepOpenTabs() {
-  const { allowed } = await state();
+async function sweepOpenTabs(owner) {
+  const { blocking, allowed } = await state();
+  if (!blocking) return;
   let tabs = [];
   try {
     tabs = await chrome.tabs.query({});
@@ -130,6 +112,7 @@ async function sweepOpenTabs() {
     return;
   }
   for (const tab of tabs) {
+    if (owner !== generation) return;
     if (tab.id != null && shouldBlock(tab.url || "", allowed, true)) {
       redirect(tab.id);
       await logBlocked(tab.url || "");
@@ -137,45 +120,52 @@ async function sweepOpenTabs() {
   }
 }
 
-// End a timed session: turn blocking off and clear its PIN + expiry. Record it
-// in the audit trail (a timed expiry, no PIN entered).
-async function endSession() {
-  await logEvent("expire");
-  await chrome.storage.local.set({ blocking: false });
-  await chrome.storage.local.remove(["pinHash", "pinDigits", "blockUntil"]);
-}
-
-// Keep the expiry alarm in sync with a timed session. If the end time has
-// already passed (e.g. the machine was asleep), end the session now.
 async function syncExpiryAlarm() {
-  const { blocking = false, blockUntil = 0 } = await chrome.storage.local.get({ blocking: false, blockUntil: 0 });
-  if (blocking && blockUntil > Date.now()) {
-    chrome.alarms.create(EXPIRY_ALARM, { when: blockUntil });
-  } else {
+  const expired = await storageLock(async () => {
+    const { blocking, blockUntil } = await chrome.storage.local.get({ blocking: false, blockUntil: 0 });
+    if (blocking && blockUntil > Date.now()) {
+      const alarm = await chrome.alarms.get(EXPIRY_ALARM);
+      if (alarm?.scheduledTime !== blockUntil) await chrome.alarms.create(EXPIRY_ALARM, { when: blockUntil });
+      return false;
+    }
+    const due = !!(blocking && blockUntil);
+    if (due) await chrome.storage.local.set(stopped);
     await chrome.alarms.clear(EXPIRY_ALARM);
-    if (blocking && blockUntil && blockUntil <= Date.now()) await endSession();
-  }
+    return due;
+  });
+  if (expired) await logEvent("expire");
 }
 
-chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === EXPIRY_ALARM) endSession();
+let queue = Promise.resolve();
+let generation = 0;
+let retry;
+function reconcile(attempt = 0) {
+  const owner = ++generation;
+  clearTimeout(retry);
+  queue = queue.then(async () => {
+    if (owner !== generation) return;
+    let healthy = true;
+    try { await syncExpiryAlarm(); } catch { healthy = false; }
+    const desired = await state();
+    try { healthy = await applyDnr(desired) && healthy; } catch { healthy = false; }
+    if (owner !== generation) return;
+    await setBadge(desired.blocking, healthy);
+    if (!healthy && attempt < 2) retry = setTimeout(() => reconcile(attempt + 1), 1500);
+    if (desired.blocking) await sweepOpenTabs(owner);
+  }).catch(() => setBadge(false, false).catch(() => {}));
+  return queue;
+}
+
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === EXPIRY_ALARM) return reconcile();
 });
 
-// Re-badge and re-sweep whenever blocking flips, the allowlist changes, or the
-// admin policy changes — so a removed site immediately kicks its open tabs and
-// a forced/locked policy takes effect without a restart.
-chrome.storage.onChanged.addListener(async (changes, areaName) => {
-  if (areaName === "local" && (changes.blocking || changes.blockUntil)) await syncExpiryAlarm();
-  const relevant =
-    (areaName === "local" && (changes.blocking || changes.allowed)) ||
-    (areaName === "sync" && changes.allowed) ||
-    (areaName === "managed" && (changes.allowedSites || changes.forceBlocking || changes.lockAllowlist));
-  if (!relevant) return;
-  const { blocking } = await state();
-  await setBadge(blocking);
-  await applyDnr(); // re-derive the network rules whenever blocking/allowlist/policy changes
-  if (blocking) await sweepOpenTabs();
+chrome.storage.onChanged.addListener((changes, area) => {
+  if ((area === "local" && (changes.blocking || changes.blockUntil || changes.syncEnabled || changes.retryRules || changes.allowed)) ||
+      (area === "sync" && changes.allowed) || area === "managed") return reconcile();
 });
+chrome.permissions.onAdded?.addListener(() => reconcile());
+chrome.permissions.onRemoved?.addListener(() => reconcile());
 
 // Defense in depth for kiosk use: while blocking, immediately close any
 // incognito window. The extension can't run in incognito unless allowed there,
@@ -187,15 +177,6 @@ chrome.windows.onCreated.addListener(async (win) => {
   if (blocking && win.id != null) chrome.windows.remove(win.id).catch(() => {});
 });
 
-async function syncBadge() {
-  await syncExpiryAlarm(); // restore the alarm, or end an already-expired session
-  await applyDnr(); // reconcile the network rules with persisted state on (re)start
-  const { blocking } = await state();
-  await setBadge(blocking);
-}
-
-chrome.runtime.onStartup.addListener(syncBadge);
-chrome.runtime.onInstalled.addListener(syncBadge);
-
-// Service-worker (re)start: restore the badge to match persisted state.
-syncBadge();
+chrome.runtime.onStartup.addListener(() => reconcile());
+chrome.runtime.onInstalled.addListener(() => reconcile());
+reconcile();

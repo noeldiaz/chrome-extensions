@@ -1,13 +1,44 @@
 import { PROTECTED_URL, scaleRect, planScrollSteps } from "./lib.js";
-import { putCapture, purgeStale } from "./idb.js";
+import { putCapture, dropCapture, purgeStale } from "./idb.js";
 import { FEATURES } from "./build-config.js";
 
 // captureVisibleTab is rate-limited (~2/sec without broad host perms), so the
 // full-page loop waits between shots. Caps keep runaway pages bounded.
-const CAPTURE_DELAY_MS = 450;
+const CAPTURE_DELAY_MS = 520;
+const MAX_PIXELS = 64000000;
+const jobs = new Map();
+let lastShot = 0;
+let shots = Promise.resolve();
+
+function fail() { throw Error(chrome.i18n.getMessage("captureFailed")); }
+
+async function checkSource(tab) {
+  const current = await chrome.tabs.get(tab.id);
+  if (jobs.get(tab.windowId)?.invalid || !current.active || current.windowId !== tab.windowId ||
+      current.pendingUrl || (current.url || "") !== tab.url) fail();
+}
+
+function captureShot(tab) {
+  const next = shots.then(async () => {
+    const wait = lastShot + CAPTURE_DELAY_MS - Date.now();
+    if (wait > 0) await sleep(wait);
+    await checkSource(tab);
+    lastShot = Date.now();
+    const data = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    await checkSource(tab);
+    return data;
+  });
+  shots = next.then(() => {}, () => {});
+  return next;
+}
+purgeStale().catch(() => {});
 const MAX_FULLPAGE_TILES = 40;
 const MAX_CANVAS_PX = 32000; // browser canvas dimension ceiling, with headroom
 
+const expiryPrefix = "expire-capture:";
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name.startsWith(expiryPrefix)) return purgeStale().catch(() => {});
+});
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // --- capture storage / editor handoff ---
@@ -17,6 +48,7 @@ function newId() {
 }
 
 async function finalizeCapture(dataUrl, mode, tab, extra = {}) {
+  if (tab) await checkSource(tab);
   const meta = {
     mode,
     pageUrl: tab?.url || "",
@@ -26,7 +58,17 @@ async function finalizeCapture(dataUrl, mode, tab, extra = {}) {
   };
   const id = newId();
   await putCapture(id, { dataUrl, meta });
-  await chrome.tabs.create({ url: chrome.runtime.getURL(`editor.html?id=${id}`) });
+  try {
+    if (tab) await checkSource(tab);
+    await chrome.tabs.create({ url: chrome.runtime.getURL(`editor.html?id=${id}`) });
+  } catch (err) {
+    await dropCapture(id);
+    throw err;
+  }
+  // Independent one-shot alarms prevent a later capture postponing an earlier cleanup.
+  try { await chrome.alarms.create(expiryPrefix + id, { when: Date.now() + 301000 }); }
+  catch { /* startup and best-effort timer below */ }
+  setTimeout(() => purgeStale().catch(() => {}), 301000);
   purgeStale().catch(() => {}); // best-effort sweep of any abandoned captures
   return { ok: true };
 }
@@ -78,7 +120,7 @@ async function stitchTiles(tiles, vw, total, dpr) {
   const H = Math.min(Math.round(total * dpr), MAX_CANVAS_PX);
   const canvas = new OffscreenCanvas(W, H);
   const ctx = canvas.getContext("2d");
-  let truncated = false;
+  let truncated = total * dpr > H || vw * dpr > W;
   for (const t of tiles) {
     const bmp = await dataUrlToBitmap(t.dataUrl);
     const dy = Math.round(t.y * dpr);
@@ -112,7 +154,7 @@ function measurePage() {
 }
 
 function scrollToY(y) {
-  window.scrollTo(0, y);
+  window.scrollTo({ left: 0, top: y, behavior: "instant" });
   return window.scrollY;
 }
 
@@ -185,11 +227,25 @@ function pickRegion() {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve(result)));
     };
 
+    const hint = document.createElement("div");
+    hint.style.cssText = "position:fixed;top:8px;left:8px;padding:8px;background:#111;color:white;font:14px sans-serif;pointer-events:none";
+    hint.textContent = "Drag or use arrows to move · Shift + arrows to resize · Enter to capture · Esc to cancel";
+    hint.setAttribute("role", "status");
+    overlay.append(hint);
+    const region = { x: 0, y: 0, w: Math.min(320, innerWidth), h: Math.min(180, innerHeight) };
     const onKey = (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        cleanup(null);
-      }
+      if (!["Escape","Enter","ArrowLeft","ArrowRight","ArrowDown","ArrowUp"].includes(e.key)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.key === "Escape") return cleanup(null);
+      if (e.key === "Enter") return cleanup({ ...region, dpr });
+      const delta = (e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1) * (e.altKey ? 10 : 1);
+      const [pos, size, limit] = ["ArrowLeft", "ArrowRight"].includes(e.key) ? ["x","w",innerWidth] : ["y","h",innerHeight];
+      if (e.shiftKey) region[size] = Math.max(5, Math.min(limit - region[pos], region[size] + delta));
+      else region[pos] = Math.max(0, Math.min(limit - region[size], region[pos] + delta));
+      const {x,y,w,h} = region;
+      Object.assign(box.style, { display: "block", left: x+"px", top: y+"px", width: w+"px", height: h+"px" });
+      hint.textContent = "Position " + x + ", " + y + " · Size " + w + " × " + h + " · Enter to capture · Esc to cancel";
     };
 
     overlay.addEventListener("mousedown", (e) => {
@@ -242,8 +298,7 @@ async function ensureOffscreen() {
       justification: "Capture a screenshot of the chosen screen or window.",
     });
   }
-  await offscreenCreating;
-  offscreenCreating = null;
+  try { await offscreenCreating; } finally { offscreenCreating = null; }
 }
 
 // --- capture orchestration ---
@@ -253,7 +308,7 @@ async function captureVisible(tab) {
     return { ok: false, error: chrome.i18n.getMessage("captureFailed") };
   }
   try {
-    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    const dataUrl = await captureShot(tab);
     return await finalizeCapture(dataUrl, "visible", tab);
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
@@ -264,7 +319,7 @@ async function captureSelection(tab) {
   try {
     const sel = await exec(tab.id, pickRegion);
     if (!sel) return { ok: false, error: "Selection cancelled." }; // intentional — stay quiet
-    const shot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    const shot = await captureShot(tab);
     const cropped = await cropToSelection(shot, sel);
     return await finalizeCapture(cropped, "selection", tab);
   } catch (e) {
@@ -276,6 +331,8 @@ async function captureFullPage(tab) {
   const tabId = tab.id;
   try {
     const m = await exec(tabId, measurePage);
+    if (Math.min(MAX_CANVAS_PX, m.total * m.dpr) * m.vw * m.dpr > MAX_PIXELS ||
+        m.vw * m.dpr > MAX_CANVAS_PX) fail();
     const steps = planScrollSteps(m.total, m.vh, MAX_FULLPAGE_TILES);
     const pageBottom = Math.max(0, m.total - m.vh);
     const maxY = m.dpr > 0 ? MAX_CANVAS_PX / m.dpr : Infinity; // tiles starting past this can't fit the stitched canvas
@@ -287,15 +344,25 @@ async function captureFullPage(tab) {
           truncated = true; // stop before capturing tiles the canvas can't hold
           break;
         }
-        const realY = await exec(tabId, scrollToY, [steps[i]]);
+        await checkSource(tab);
+        await exec(tabId, scrollToY, [steps[i]]);
         if (i === 1) await exec(tabId, setFixedHidden, [true]); // keep header in top tile only
         await sleep(i === 0 ? 120 : CAPTURE_DELAY_MS); // settle paint / lazy load + rate limit
-        const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-        tiles.push({ y: realY ?? steps[i], dataUrl });
+        const frame = await exec(tabId, measurePage);
+        if (!frame || frame.vw !== m.vw || frame.vh !== m.vh || m.dpr !== frame.dpr ||
+            Math.abs(frame.scrollY - steps[i]) > 1) fail();
+        if (frame.total !== m.total) truncated = true;
+        const dataUrl = await captureShot(tab);
+        const after = await exec(tabId, measurePage);
+        if (!after || after.scrollY !== frame.scrollY || after.scrollX !== frame.scrollX ||
+            after.vw !== frame.vw || after.vh !== frame.vh || after.dpr !== frame.dpr) fail();
+        tiles.push({ y: frame.scrollY, dataUrl });
       }
     } finally {
-      await exec(tabId, setFixedHidden, [false]).catch(() => {});
-      await exec(tabId, restoreScroll, [m.scrollX, m.scrollY]).catch(() => {});
+      if (!jobs.get(tab.windowId)?.navigated) {
+        await exec(tabId, setFixedHidden, [false]).catch(() => {});
+        await exec(tabId, restoreScroll, [m.scrollX, m.scrollY]).catch(() => {});
+      }
     }
     // Honest truncation: also flag it when the tile budget never reached the bottom.
     if (steps[steps.length - 1] < pageBottom) truncated = true;
@@ -309,13 +376,13 @@ async function captureFullPage(tab) {
   }
 }
 
-async function captureFullScreen(tab) {
+async function captureFullScreen() {
   try {
     await ensureOffscreen();
     const res = await chrome.runtime.sendMessage({ target: "offscreen", type: "grabFrame" });
     if (res?.cancelled) return { ok: false, error: "Screen capture was cancelled." }; // user dismissed picker
     if (!res?.ok) throw new Error(res?.error || chrome.i18n.getMessage("couldNotCaptureScreen"));
-    return await finalizeCapture(res.dataUrl, "fullscreen", tab);
+    return await finalizeCapture(res.dataUrl, "fullscreen", null);
   } catch (e) {
     return surfaceError(e); // popup is gone, so show it in a tab
   } finally {
@@ -324,6 +391,40 @@ async function captureFullScreen(tab) {
 }
 
 async function handleCapture(msg) {
+  const { tab, mode } = msg;
+  const desktop = mode === "fullscreen";
+  const key = desktop ? "desktop" : tab?.windowId;
+  if (key == null || jobs.has(key)) return { ok: false, error: chrome.i18n.getMessage("captureFailed") };
+  const job = {};
+  const activate = info => {
+    if (info.windowId === key && info.tabId !== tab.id) job.invalid = true;
+  };
+  const navigate = (id, info) => {
+    if (id === tab.id && (info.url || info.status === "loading")) job.navigated = job.invalid = true;
+  };
+  const removed = id => navigate(id, { status: "loading" });
+  jobs.set(key, job);
+  try {
+    if (!desktop) {
+      chrome.tabs.onActivated.addListener(activate);
+      chrome.tabs.onUpdated.addListener(navigate);
+      chrome.tabs.onRemoved.addListener(removed);
+      await checkSource(tab);
+    }
+    return await runCapture(msg);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  } finally {
+    jobs.delete(key);
+    if (!desktop) {
+      chrome.tabs.onActivated.removeListener(activate);
+      chrome.tabs.onUpdated.removeListener(navigate);
+      chrome.tabs.onRemoved.removeListener(removed);
+    }
+  }
+}
+
+async function runCapture(msg) {
   const { mode, tab } = msg;
   if (mode !== "fullscreen" && PROTECTED_URL.test(tab?.url || "")) {
     return { ok: false, error: chrome.i18n.getMessage("cantCapturePage") };
@@ -336,7 +437,7 @@ async function handleCapture(msg) {
     case "fullpage":
       return captureFullPage(tab);
     case "fullscreen":
-      if (FEATURES.fullscreenCapture) return captureFullScreen(tab);
+      if (FEATURES.fullscreenCapture) return captureFullScreen();
       return { ok: false, error: chrome.i18n.getMessage("modeNotSupported", ["fullscreen"]) };
     default:
       return { ok: false, error: chrome.i18n.getMessage("modeNotSupported", [mode]) };

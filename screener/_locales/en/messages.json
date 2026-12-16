@@ -99,13 +99,13 @@
   "whatGetsSentTitle": { "message": "What gets sent" },
   "whatGetsSentIntro": { "message": "A" },
   "whatGetsSentFields": { "message": "POST with:" },
-  "whatGetsSentPng": { "message": "(PNG file)," },
+  "whatGetsSentPng": { "message": "(PNG file), then only if selected," },
   "whatGetsSentAnd": { "message": "and" },
   "whatGetsSentMeta": { "message": "(JSON). The bearer token, if set, goes in the" },
   "whatGetsSentToken": { "message": "header. The token is stored locally in this browser and never sent anywhere except your endpoint." },
   "optSync": { "message": "Sync across devices" },
   "optSyncHint": {
-    "message": "Keep your ticket endpoint and token in sync across the devices where you’re signed in to this browser. Off by default."
+    "message": "Sync only the HTTPS endpoint. Enter the token on each device. Older synced tokens are ignored."
   },
   "optSyncErr": {
     "message": "Couldn’t turn on sync: $error$",
@@ -114,7 +114,7 @@
 
   "optBackup": { "message": "Backup & restore" },
   "optBackupHint": {
-    "message": "Export all your settings and data to a JSON file, or import one to restore them on another machine. Importing replaces what’s on this device."
+    "message": "Export the endpoint and theme. Tokens and screenshots are excluded. Restore affects this device only."
   },
   "optExport": { "message": "Export backup" },
   "optImport": { "message": "Import backup" },
@@ -129,7 +129,7 @@
   },
   "importTitle": { "message": "Restore from backup?" },
   "importBody": {
-    "message": "This replaces all of Screener’s current settings on this device — including your saved ticket endpoint and access token — with the file’s contents. This can’t be undone."
+    "message": "Review settings before replacing them on this device."
   },
   "importConfirm": { "message": "Restore" },
 
@@ -185,5 +185,5 @@
 
   "saved": { "message": "Saved." },
   "savedInsecure": { "message": "Saved — note: http sends your token in cleartext. Use https in production." },
-  "enterValidUrl": { "message": "Enter a valid http(s) URL." }
+  "enterValidUrl": { "message": "Enter a valid HTTPS URL." }
 }

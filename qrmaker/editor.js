@@ -1,5 +1,5 @@
 import {
-  ellipsize,
+  detectType, sensitivePayload,
   downloadFilename,
   clamp,
   degToRad,
@@ -14,14 +14,14 @@ import {
 } from "./lib.js";
 import { localize, t } from "./i18n.js";
 import {
-  addLogo,
+  addLogo, resolveLogo, logoHash,
   getLogos,
   deleteLogo,
   addHistory,
   getHistoryItem,
   updateHistoryItem,
 } from "./idb.js";
-import { syncGet, syncSet } from "./sync.js";
+import { syncGet, syncUpdate, isSyncOn, consume } from "./sync.js";
 import { initTheme } from "./theme.js";
 import { confirmDialog } from "./dialog.js";
 
@@ -222,7 +222,7 @@ function structuredFields() {
     case "wifi":
       return {
         ssid: els.wifiSsid.value,
-        password: els.wifiPass.value,
+        password: els.wifiEnc.value === "nopass" ? "" : els.wifiPass.value,
         encryption: els.wifiEnc.value,
         hidden: els.wifiHidden.checked,
       };
@@ -399,7 +399,10 @@ function markActiveTiles() {
   }
 }
 
+let logoVersion = 0;
 function selectLogo(dataUrl, id) {
+  $("logoWarning").hidden = true;
+  ++logoVersion;
   activeLogo = dataUrl;
   activeLogoId = id ?? null;
   markActiveTiles();
@@ -442,6 +445,7 @@ async function renderLibrary() {
       });
       if (!ok) return;
       await deleteLogo(id);
+      await chrome.storage.local.set({ logoRevision: Date.now() }).catch(() => {});
       if (activeLogoId === id) selectLogo(null, null);
       await renderLibrary();
     });
@@ -485,7 +489,8 @@ function captureConfig() {
   };
 }
 
-async function applyConfig(cfg) {
+async function applyConfig(cfg, local = false) {
+  const owner = ++logoVersion;
   if (!cfg) return;
   setActive(els.dotStyle, cfg.dotStyle || DEFAULTS.dotStyle);
   setActive(els.cornerStyle, cfg.cornerStyle || DEFAULTS.cornerStyle);
@@ -509,15 +514,12 @@ async function applyConfig(cfg) {
   els.cardGradColor2.value = cfg.cardGradColor2 ?? DEFAULTS.cardGradColor2;
   els.cardGradType.value = cfg.cardGradType ?? DEFAULTS.cardGradType;
   els.cardGradRotation.value = cfg.cardGradRotation ?? DEFAULTS.cardGradRotation;
-  // resolve the logo by id; it may have been deleted from the library
-  if (cfg.logoId != null) {
-    const found = (await getLogos()).find((l) => l.id === cfg.logoId);
-    activeLogo = found ? found.dataUrl : null;
-    activeLogoId = found ? found.id : null;
-  } else {
-    activeLogo = null;
-    activeLogoId = null;
-  }
+  activeLogo = activeLogoId = null;
+  const found = await resolveLogo(cfg, local || !await isSyncOn());
+  if (owner !== logoVersion) return;
+  $("logoWarning").hidden = cfg.logoId == null || !!found;
+  activeLogo = found?.dataUrl ?? null;
+  activeLogoId = found?.id ?? null;
   markActiveTiles();
   render();
 }
@@ -528,8 +530,37 @@ async function loadPresets() {
   defaultPresetId = stored.defaultPresetId;
 }
 
-async function persistPresets() {
-  await syncSet({ presets, defaultPresetId });
+async function persistPreset(id, entry, changeDefault = false) {
+  const previous = presets.find(p => p.id === id);
+  const oldDefault = defaultPresetId;
+  const logo = activeLogo;
+  try {
+    if (entry?.config.logoId != null && logo) entry.config.logoHash = await logoHash(logo);
+    const saved = await syncUpdate({ presets: [], defaultPresetId: null }, current => {
+      const existing = current.presets.find(p => p.id === id);
+      if (JSON.stringify(previous) !== JSON.stringify(existing)) throw Error("conflict");
+      if (changeDefault) {
+        if (oldDefault !== current.defaultPresetId || !existing) throw Error("conflict");
+        return { defaultPresetId: changeDefault === "set" ? id : null };
+      }
+      const next = current.presets.filter(p => p.id !== id);
+      if (entry) next.splice(existing ? current.presets.indexOf(existing) : next.length, 0, entry);
+      return !entry && current.defaultPresetId === id ? { presets: next, defaultPresetId: null } : { presets: next };
+    });
+    $("saveNotice").textContent = "";
+    presets = saved.presets;
+    defaultPresetId = saved.defaultPresetId;
+    return true;
+  } catch (err) {
+    await loadPresets().catch(() => {});
+    renderPresetOptions(selectedPresetId() ?? "");
+    const message = err.message === "conflict"
+      ? "Preset changed elsewhere. Current design kept. Review the latest preset or save as new."
+      : "Preset not saved. Check available storage and retry Save.";
+    $("saveNotice").textContent = message;
+    presetFlash(message, false);
+    return false;
+  }
 }
 
 function selectedPresetId() {
@@ -570,9 +601,9 @@ async function onPresetChange() {
 
 async function savePreset(name) {
   const id = Date.now();
-  presets.push({ id, name, config: captureConfig() });
-  await persistPresets();
+  if (!await persistPreset(id, { id, name, config: captureConfig() })) return false;
   renderPresetOptions(id);
+  return true;
 }
 
 // Overwrite the currently-selected preset's config with the current options.
@@ -580,8 +611,7 @@ async function updateSelectedPreset() {
   const id = selectedPresetId();
   const p = id == null ? null : presets.find((x) => x.id === id);
   if (!p) return;
-  p.config = captureConfig();
-  await persistPresets();
+  if (!await persistPreset(id, { ...p, config: captureConfig() })) return;
   presetFlash(t("presetSaved", [p.name]));
 }
 
@@ -589,9 +619,7 @@ async function deleteSelectedPreset() {
   const id = selectedPresetId();
   if (id == null) return;
   const name = presets.find((p) => p.id === id)?.name ?? "preset";
-  presets = presets.filter((p) => p.id !== id);
-  if (defaultPresetId === id) defaultPresetId = null;
-  await persistPresets();
+  if (!await persistPreset(id, null)) return;
   renderPresetOptions("");
   presetFlash(t("presetDeleted", [name]));
 }
@@ -616,8 +644,7 @@ async function confirmDelete() {
 async function toggleDefault() {
   const id = selectedPresetId();
   if (id == null) return;
-  defaultPresetId = els.presetDefault.checked ? id : null;
-  await persistPresets();
+  if (!await persistPreset(id, null, els.presetDefault.checked ? "set" : "clear")) return;
   renderPresetOptions(id); // refresh the ★ markers
   presetFlash(els.presetDefault.checked ? t("presetSetDefault") : t("presetDefaultCleared"));
 }
@@ -638,7 +665,7 @@ async function confirmPreset() {
     els.presetName.focus();
     return;
   }
-  await savePreset(name);
+  if (!await savePreset(name)) return;
   closePresetModal();
   presetFlash(t("presetCreated", [name]));
 }
@@ -669,11 +696,19 @@ function render() {
 
   const data = payload();
   const hasData = data.trim().length > 0;
+  const geo = els.qrType.value === "geo";
+  const badLat = geo && !buildGeo({lat: els.geoLat.value, lng: 0});
+  const badLng = geo && !buildGeo({lat: 0, lng: els.geoLng.value});
+  els.geoLat.setAttribute("aria-invalid", String(badLat));
+  els.geoLng.setAttribute("aria-invalid", String(badLng));
+  for (const button of [$("dlPng"), $("dlJpg"), els.copy, els.save]) button.disabled = !hasData;
+  els.dlSvg.disabled = !hasData || els.cardOn.checked;
   if (!hasData) {
     qr = null;
     els.mount.replaceChildren();
     els.mount.classList.add("hidden");
-    els.empty.textContent = els.qrType.value === "text" ? t("emptyEditor") : t("emptyFields");
+    els.empty.textContent = geo ? "Enter a latitude from −90 to 90 and a longitude from −180 to 180."
+      : els.qrType.value === "text" ? t("emptyEditor") : t("emptyFields");
     els.empty.hidden = false;
     return;
   }
@@ -699,7 +734,7 @@ function render() {
   }
   els.empty.hidden = true;
   els.mount.classList.remove("hidden");
-  document.title = "QRmaker — " + ellipsize(data.trim(), 40);
+  document.title = "QRmaker";
 }
 
 // --- card / frame ---
@@ -738,14 +773,14 @@ function updateCardPreview() {
 }
 
 // Build a canvas gradient spanning the whole card.
-function makeCardGradient(ctx, w, h) {
-  const c1 = els.cardGradColor1.value;
-  const c2 = els.cardGradColor2.value;
+function makeCardGradient(ctx, w, h, config) {
+  const c1 = config.cardGradColor1;
+  const c2 = config.cardGradColor2;
   let g;
-  if (els.cardGradType.value === "radial") {
+  if (config.cardGradType === "radial") {
     g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.max(w, h) / 2);
   } else {
-    const a = degToRad(els.cardGradRotation.value);
+    const a = degToRad(config.cardGradRotation);
     const half = (Math.abs(Math.cos(a)) * w + Math.abs(Math.sin(a)) * h) / 2;
     g = ctx.createLinearGradient(
       w / 2 - Math.cos(a) * half,
@@ -813,7 +848,7 @@ function blobToImage(blob) {
 // Composite the "Scan me" card to a raster Blob: gradient/solid background,
 // wrapped caption on top, and the QR on a white rounded tile. Geometry comes
 // from lib.cardLayout so it stays in sync with the unit tests.
-async function renderCard(format) {
+async function renderCard(format, config) {
   const size = clamp(els.size.value, 100, 1000);
   const qrImg = await blobToImage(await new QRCodeStyling(qrOptions(size)).getRawData("png"));
 
@@ -821,7 +856,7 @@ async function renderCard(format) {
   const tileW = size + Math.round(size * 0.06) * 2;
   const probe = document.createElement("canvas").getContext("2d");
   probe.font = `600 ${Math.round(size * 0.082)}px ${FONT_STACK}`;
-  const text = els.cardText.value.trim();
+  const text = config.cardText.trim();
   const lines = text ? wrapCaption(probe, text, tileW) : [];
   const L = cardLayout(size, lines.length);
 
@@ -837,13 +872,13 @@ async function renderCard(format) {
   }
 
   // card background
-  ctx.fillStyle = els.cardGradOn.checked ? makeCardGradient(ctx, L.width, L.height) : els.cardBg.value;
+  ctx.fillStyle = config.cardGradOn ? makeCardGradient(ctx, L.width, L.height, config) : config.cardBg;
   roundRectPath(ctx, 0, 0, L.width, L.height, L.cardRadius);
   ctx.fill();
 
   // caption
   if (lines.length) {
-    ctx.fillStyle = els.cardTextColor.value;
+    ctx.fillStyle = config.cardTextColor;
     ctx.font = `600 ${L.font}px ${FONT_STACK}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
@@ -873,21 +908,38 @@ async function renderCard(format) {
 // Log a created code (best-effort; never block the download). Once a session is
 // bound to a history record (opened from history, or after the first export),
 // later exports update that same row rather than adding new ones.
-async function recordHistory() {
-  const content = payload().trim();
-  if (!content) return;
-  const config = captureConfig();
-  const kind = els.qrType.value;
-  const fields = structuredFields(); // null for plain text / URL
-  try {
-    if (historyId != null) {
-      await updateHistoryItem(historyId, { content, source: historySource, config, kind, fields });
-    } else {
-      historyId = await addHistory({ content, source: historySource, config, kind, fields });
+function snapshot() {
+  return { logo: activeLogo, content: payload(), source: historySource, config: captureConfig(),
+    kind: els.qrType.value, fields: structuredFields() };
+}
+
+let historyWrites = Promise.resolve();
+function recordHistory({ logo, ...entry }, explicit = false, asNew = false) {
+  historyWrites = historyWrites.then(async () => {
+    if (!entry.content.trim()) return false;
+    if (sensitivePayload(entry.content)) {
+      if (!explicit) {
+        $("saveNotice").textContent = "Sensitive code excluded from history. Choose Save to keep it.";
+        return false;
+      }
+      if (!await confirmDialog({ title: "Save sensitive information?",
+        body: "History keeps the full code on this device. It can appear in backups that include history.",
+        confirmLabel: "Save", cancelLabel: "Cancel" })) return false;
     }
-  } catch {
-    /* history is non-critical */
-  }
+    if (logo && entry.config.logoId != null) entry.config.logoHash = await logoHash(logo);
+    if (!asNew && historyId != null) await updateHistoryItem(historyId, entry);
+    else historyId = await addHistory(entry);
+    $("saveAs").hidden = true;
+    $("saveNotice").textContent = "";
+    return true;
+  }).catch(error => {
+    const deleted = error.message === "History entry deleted";
+    $("saveAs").hidden = !deleted;
+    $("saveNotice").textContent = deleted ? "Original deleted. Save as new to keep your edits."
+      : "History could not be saved. Check storage and retry Save.";
+    return false;
+  });
+  return historyWrites;
 }
 
 async function exporter(format) {
@@ -900,33 +952,34 @@ async function download(format) {
   if (!qr) return;
   if (els.cardOn.checked && format === "svg") return; // card is raster-only; button is disabled
   try {
-    const blob = els.cardOn.checked ? await renderCard(format) : await exporter(format);
+    const entry = snapshot();
+    const blob = entry.config.cardOn ? await renderCard(format, entry.config) : await exporter(format);
     const objectUrl = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = objectUrl;
-    a.download = downloadFilename(payload().trim(), format);
+    a.download = downloadFilename(entry.content, format);
     a.click();
     setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
-    recordHistory();
+    await recordHistory(entry);
   } catch (e) {
     flash(t("errDownload", [e?.message || String(e)]), false);
   }
 }
 
 // Log the current code + options to History without downloading or copying.
-async function save() {
+async function save(asNew = false) {
   if (!qr) return;
-  await recordHistory();
-  flash(t("savedToHistory"));
+  if (await recordHistory(snapshot(), true, asNew)) flash(t("savedToHistory"));
 }
 
 async function copyImage() {
   if (!qr) return;
   try {
-    const blob = els.cardOn.checked ? await renderCard("png") : await exporter("png");
+    const entry = snapshot();
+    const blob = entry.config.cardOn ? await renderCard("png", entry.config) : await exporter("png");
     await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
     flash(t("copiedToClipboard"));
-    recordHistory();
+    await recordHistory(entry);
   } catch (e) {
     flash(t("errCopy", [e?.message || String(e)]), false);
   }
@@ -955,6 +1008,7 @@ function reset() {
   els.cardGradColor2.value = DEFAULTS.cardGradColor2;
   els.cardGradType.value = DEFAULTS.cardGradType;
   els.cardGradRotation.value = DEFAULTS.cardGradRotation;
+  ++logoVersion;
   activeLogo = null; // clear the selection, but keep the saved library
   activeLogoId = null;
   markActiveTiles();
@@ -1064,7 +1118,8 @@ document.getElementById("dlPng").addEventListener("click", () => download("png")
 document.getElementById("dlSvg").addEventListener("click", () => download("svg"));
 document.getElementById("dlJpg").addEventListener("click", () => download("jpeg"));
 els.copy.addEventListener("click", copyImage);
-els.save.addEventListener("click", save);
+els.save.addEventListener("click", () => save());
+$("saveAs").onclick = () => save(true);
 els.reset.addEventListener("click", reset);
 els.history.addEventListener("click", () =>
   chrome.tabs.create({ url: chrome.runtime.getURL("history.html") }).catch(() => {}),
@@ -1093,15 +1148,23 @@ els.logoFile.addEventListener("change", async () => {
   const file = els.logoFile.files?.[0];
   els.logoFile.value = ""; // allow re-selecting the same file later
   if (!file) return;
+  await saveLogo(file);
+});
+async function saveLogo(file) {
+  const retry = $("retryLogo");
+  retry.hidden = true;
+  retry.onclick = null;
   try {
     const dataUrl = await fileToDataUrl(file);
     const id = await addLogo(dataUrl);
     await renderLibrary();
     selectLogo(dataUrl, id);
   } catch (e) {
+    retry.hidden = false;
+    retry.onclick = () => saveLogo(file);
     flash(t("errAddLogo", [e?.message || String(e)]), false);
   }
-});
+}
 
 els.presetSelect.addEventListener("change", onPresetChange);
 els.presetNew.addEventListener("click", openPresetModal);
@@ -1153,7 +1216,7 @@ async function init() {
       if (item) {
         historyId = item.id; // bind: edits update this record
         historySource = item.source ?? null;
-        await applyConfig(item.config);
+        await applyConfig(item.config, true);
         if (item.kind && item.kind !== "text" && item.fields) {
           applyStructured(item.kind, item.fields); // rebuild the structured form
         } else {
@@ -1165,13 +1228,19 @@ async function init() {
       flash(t("errLoadCode", [e?.message || String(e)]), false);
     }
   } else {
-    const data = params.get("data");
-    const type = params.get("type"); // popup "More types" shortcut, or a scan → Edit
+    const incoming = await consume(params.get("ref"), "editor");
+    const data = incoming?.data ?? params.get("data");
+    const type = incoming?.type ?? params.get("type"); // popup "More types" shortcut, or a scan → Edit
+    if (incoming?.config) await applyConfig(incoming.config, true);
     const structured = ["wifi", "vcard", "email", "sms", "tel", "geo"];
     if (type && structured.includes(type)) {
       // parse the payload back into the form when one was passed (scan → Edit),
       // otherwise open an empty form of that type (popup shortcut)
       applyStructured(type, data ? parseStructured(type, data) : {});
+      if (data && detectType(data) === type && payload() !== data) {
+        els.qrType.value = "text";
+        els.content.value = data;
+      }
     } else if (data) {
       els.content.value = data;
     }

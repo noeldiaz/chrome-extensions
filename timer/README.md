@@ -10,6 +10,8 @@ the toolbar popup, or opened full-screen in a tab.
 - **Timer** — set H : M : S or tap a preset (5 / 10 / 30 min, 1 hour), then Start.
   Pause, resume, or reset at any time.
 
+The full page also supports up to eight linked countdowns, individual mute and named collections. Alt+T toggles the single countdown when assigned.
+
 All three run in the popup *and* in a full tab, and they stay in sync — start a
 timer in the popup, open the tab, and it's the same running timer. State survives
 the popup closing.
@@ -25,14 +27,12 @@ leaves fullscreen.
 
 Pick any combination in **Settings**:
 
-- **Sound** — a short chime from whichever Timer window is open (no extra permission).
+- **Sound** — a Chromium offscreen document plays the chime. Other builds need an open, audio-enabled page.
 - **Screen flash** — the open window pulses, for muted/glance use (no permission).
 - **System notification** — shows even when no Timer window is open (uses the
   `notifications` permission).
 
-> A countdown shorter than ~30 seconds that finishes while *every* Timer window is
-> closed may notify a few seconds late — Chrome clamps background alarms to a 30s
-> minimum. An open window always ends exactly on time.
+> Background alarms can be delayed by browser minimums, throttling and sleep. An open page also checks the deadline. Verify delivery on each supported engine.
 
 ## Permissions
 
@@ -40,7 +40,9 @@ Pick any combination in **Settings**:
 - `alarms` — fire the countdown's end event after the popup is closed.
 - `notifications` — the optional end-of-countdown system notification.
 
-No host permissions, no content scripts, no network access.
+- `offscreen` — Chromium background playback.
+
+No host permissions or site scripts. Running rows, lap times and the loaded collection name remain local. With sync enabled, saved collection labels, durations, links, mute choices, quick presets, clock display and alert preferences can roam through browser storage. Notifications may expose labels on the lock screen.
 
 ## Develop
 
@@ -52,4 +54,6 @@ npm test            # node:test, pure logic in lib.js
 ```
 
 Load `timer/` unpacked in `chrome://extensions` (Developer mode). Package a release
-zip from the repo root with `node build.mjs chrome timer`.
+folder with `node build.mjs chrome timer` from the repository root. Zip the contents of `dist/chrome/timer/` with the manifest at archive root.
+
+Use the reorder handle with Up or Down to move a timer and its chain. A full list rejects snooze without replacing a row. Review [privacy and clearing data](PRIVACY.md) and [listing copy](STORE.md) before distribution.

@@ -6,9 +6,9 @@ Capture, annotate, and submit screenshots for tech-support tickets. Manifest V3.
 
 - **Four capture modes**
   - **Visible area** — the current viewport (`captureVisibleTab`).
-  - **Selected area** — drag a region; cropped at device-pixel resolution.
+  - **Selected area** — drag a region or use arrows to move and Shift + arrows to resize. Hold Alt for larger steps. Enter captures the selection and Escape cancels.
   - **Full page** — scrolls top to bottom and stitches the tiles together; hides
-    `fixed`/`sticky` elements after the first tile so headers don't repeat.
+    `fixed`/`sticky` elements after the first tile so headers don't repeat. A warning indicates a partial capture.
   - **Full screen** — a whole monitor or a window via `getDisplayMedia` in an
     offscreen document.
 - **Annotation editor** *(Konva)* — rectangle, arrow, freehand pen, text, and two
@@ -27,9 +27,9 @@ Capture, annotate, and submit screenshots for tech-support tickets. Manifest V3.
   is hidden until you configure an endpoint in Options → Tickets; Download and
   Copy always work.
 - **Sync across devices** *(opt-in)* — a toggle in Options → Settings keeps the
-  ticket endpoint and token in `chrome.storage.sync` across the devices where
+  ticket endpoint URL alone in `chrome.storage.sync` across the devices where
   you're signed in to this browser. Off by default; everything else stays local.
-- **Backup & restore** — export all your settings to a JSON file, or import one to restore them on another machine (Options → Settings → Backup & restore). Imports are confirmed first and replace what's on the device. (Transient captures aren't part of the backup.)
+- **Backup & restore** — export your theme and endpoint to a JSON file, or import one to restore them on another machine (Options → Settings → Backup & restore). Review differences before confirming. (Transient captures aren't part of the backup.) Restoring turns off sync on this device and leaves the account copy intact.
 - **Dark / light theme** — slate palette, follows OS preference, manual toggle.
 
 ## Permissions
@@ -41,11 +41,12 @@ Capture, annotate, and submit screenshots for tech-support tickets. Manifest V3.
 | `offscreen` | Run `getDisplayMedia` for full-screen capture — the service worker has no DOM. |
 | `downloads` | Save the annotated PNG. |
 | `clipboardWrite` | Copy the annotated PNG to the clipboard. |
-| `storage` | Persist the endpoint URL, bearer token, theme, and the sync opt-in flag (in `chrome.storage.sync` when sync is enabled, otherwise `chrome.storage.local`). |
-| `optional_host_permissions` (`http`/`https`) | Requested **only** at submit time, for the configured endpoint's origin. Not requested at install. |
+| storage | Optional endpoint sync. Token, theme and consent remain local. |
+| alarms | Schedule cleanup after five minutes. Sleep can delay deletion. |
+| `optional_host_permissions` (`https`) | Requested **only** at submit time, for the configured endpoint's origin. Not requested at install. |
 
 Captures are held transiently in IndexedDB and deleted as soon as the editor
-reads them. Nothing is sent anywhere unless you click **Submit ticket**.
+reads them. Screenshot content leaves the extension only when you export it or submit a ticket. Optional browser sync handles the endpoint separately.
 
 ## Submitting tickets to a backend
 
@@ -58,9 +59,16 @@ Laravel project — it contains the exact request/response contract. Then paste 
 endpoint URL and bearer token into Screener's Options page (gear icon → Tickets
 tab).
 
-Request shape: `multipart/form-data` with `title`, `description`, `screenshot`
-(PNG), `page_url`, `meta` (JSON), and `Authorization: Bearer <token>`. Success
-returns `{ id, url? }`; errors return `{ message }`.
+Use HTTPS, including for local development. Enter the token on each device.
+The multipart request includes the entered title and a PNG screenshot. A
+description is optional. Check the preview before including the page URL
+without its query or fragment, the original page title or device details.
+The editor sends a bearer token only for the matching configured endpoint.
+
+After a timeout, check the service for an existing ticket before retrying.
+The editor sends an Idempotency-Key and reuses it for an unchanged retry
+in the same editor. Deduplication depends on server support. Successful
+responses can be empty or provide an ID or URL. Errors can include a message.
 
 ## Develop
 
@@ -77,16 +85,14 @@ directory).
 
 ## Package for distribution
 
-Build CSS, then zip only the runtime files:
+From the repository root with dependencies installed, build and package a clean runtime tree.
+The ZIP must open directly to `manifest.json`. Extract into a fresh folder and smoke-test the popup,
+settings and background behavior before release.
 
 ```bash
-npm run build:css && zip -r screener.zip \
-  manifest.json popup.html popup.js editor.html editor.js \
-  options.html options.js background.js offscreen.html offscreen.js \
-  theme.js lib.js idb.js annotator.js i18n.js sync.js dialog.js backup.js build-config.js app.css \
-  _locales/ \
-  vendor/konva.min.js \
-  icons/icon16.png icons/icon32.png icons/icon48.png icons/icon128.png
+node build.mjs chrome screener &&
+  (cd dist/chrome/screener && zip -qr -FS ../screener.zip .)
+unzip -t dist/chrome/screener.zip
 ```
 
 Excludes source/tooling/docs (`src/`, `node_modules/`, `test/`,
@@ -132,9 +138,9 @@ and signing flow. Screener-specific notes:
   pins), undo/redo, full-res export with the comment legend strip.
 - `options.html` / `options.js` — tabbed options: **Settings** (sync toggle),
   **Tickets** (endpoint URL + bearer token + what-gets-sent), and **About**.
-- `sync.js` — opt-in cross-device sync helper: routes `endpoint`/`token` to
+- `sync.js` — opt-in cross-device sync helper: routes the endpoint to
   `chrome.storage.sync` when enabled, otherwise `chrome.storage.local`.
-- `backup.js` — settings export & import: bundles every `chrome.storage` key into
+- `backup.js` — settings export & import: bundles portable `chrome.storage` key into
   a tagged JSON file and restores it (transient IndexedDB captures are excluded).
 - `dialog.js` — minimal promise-based confirm modal (confirms a restore before it
   overwrites current settings).

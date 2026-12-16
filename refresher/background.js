@@ -1,20 +1,33 @@
 import {
-  MIN_TOTAL_SECONDS,
+  MIN_TOTAL_SECONDS, PROTECTED_URL, readInterval,
   SCROLL_ORIGINS,
   alarmName,
   tabIdFromAlarm,
   secondsUntil,
   formatMMSS,
 } from "./lib.js";
-import { syncGet } from "./sync.js";
+
+
+const area = chrome.storage.session || chrome.storage.local;
+const key = chrome.storage.session ? "targets" : "sessionTargets";
+let queue = Promise.resolve();
+function serial(task) {
+  const next = queue.then(task);
+  queue = next.catch(() => {});
+  return next;
+}
+const pending = new Map();
+function cancel(id) {
+  pending.get(id)?.();
+}
 
 async function getTargets() {
-  const { targets } = await chrome.storage.local.get({ targets: {} });
+  const { [key]: targets } = await area.get({ [key]: {} });
   return targets;
 }
 
 async function setTargets(targets) {
-  await chrome.storage.local.set({ targets });
+  await area.set({ [key]: targets });
 }
 
 let badgeTimer = null;
@@ -57,7 +70,15 @@ async function updateBadge() {
   if (ids.length === 1) {
     const tabId = Number(ids[0]);
     await tickSingleBadge(tabId);
-    badgeTimer = setInterval(() => tickSingleBadge(tabId), 1000);
+    let ticking = false;
+    const timer = setInterval(() => {
+      if (ticking) return;
+      ticking = true;
+      serial(async () => {
+        if (timer === badgeTimer) await tickSingleBadge(tabId);
+      }).finally(() => { ticking = false; }).catch(() => {});
+    }, 1000);
+    badgeTimer = timer;
     // keepalive — a runtime API call counts as activity, keeps the SW alive for the
     // live countdown. Only runs in single-tab mode.
     keepAliveTimer = setInterval(() => {
@@ -69,26 +90,49 @@ async function updateBadge() {
   await setBadgeText(ids.length ? String(ids.length) : "");
 }
 
-async function arm({ tabId, totalSeconds, tabTitle, windowId, minutes, seconds }) {
+async function arm({ tabId, reconnect, totalSeconds, tabTitle, windowId, minutes, seconds }) {
+  if (!Number.isInteger(tabId) || totalSeconds < MIN_TOTAL_SECONDS ||
+      readInterval(minutes, seconds).total !== totalSeconds) throw Error("interval");
+  const tab = await chrome.tabs.get(tabId);
+  if (PROTECTED_URL.test(tab.url || "")) throw Error("protected");
   const targets = await getTargets();
-  const prev = targets[tabId] || {};
-  targets[tabId] = {
-    minutes,
-    seconds,
-    tabTitle: tabTitle || "",
-    windowId: windowId ?? null,
-    count: prev.count || 0, // keep stats when only the interval changes
-    lastRefresh: prev.lastRefresh || null,
+  const prev = targets[tabId];
+  const target = {
+    minutes, seconds, tabTitle: tabTitle || "", windowId: windowId ?? null,
+    count: prev?.count || 0, lastRefresh: prev?.lastRefresh || null,
+    generation: crypto.randomUUID(), since: Date.now(),
   };
-  await setTargets(targets);
-
-  const safeSeconds = Math.max(MIN_TOTAL_SECONDS, totalSeconds | 0);
-  const period = safeSeconds / 60;
-  await chrome.alarms.create(alarmName(tabId), {
-    delayInMinutes: period,
-    periodInMinutes: period,
-  });
+  await schedule(tabId, target);
+  try {
+    await setTargets({ ...targets, [tabId]: target });
+  } catch (err) {
+    if (prev) await schedule(tabId, prev);
+    else await chrome.alarms.clear(alarmName(tabId));
+    throw err;
+  }
+  await remember(target.generation, target, prev?.generation);
+  if (reconnect) await remember(null, null, reconnect);
+  cancel(tabId);
+  // Preserve immediate first activation, never reload just for an interval change.
+  if (!prev) await cycle(tabId, target.generation);
   await updateBadge();
+}
+
+// Only interval suggestions survive a restart. Never persist a live tab ID,
+// browsing URL or page title. A new binding requires an explicit popup action.
+async function remember(id, target, replace) {
+  try {
+    const { savedSchedules } = await chrome.storage.local.get({ savedSchedules: {} });
+    delete savedSchedules[replace];
+    if (target) savedSchedules[id] = { minutes: target.minutes, seconds: target.seconds };
+    await chrome.storage.local.set({ savedSchedules });
+  } catch { /* A failed suggestion write must not undo an armed schedule. */ }
+}
+
+async function schedule(id, target) {
+  const period = (target.minutes * 60 + target.seconds) / 60;
+  await chrome.alarms.create(alarmName(id), { delayInMinutes: period, periodInMinutes: period });
+  if (!await chrome.alarms.get(alarmName(id))) throw Error("missing alarm");
 }
 
 async function bumpStats(tabId) {
@@ -99,34 +143,38 @@ async function bumpStats(tabId) {
   await setTargets(targets);
 }
 
-async function removeTarget(tabId) {
+async function removeTarget(tabId, forget = false) {
   const targets = await getTargets();
   if (tabId in targets) {
+    const previous = targets[tabId].generation;
     delete targets[tabId];
     await setTargets(targets);
+    if (forget) await remember(null, null, previous);
   }
+  cancel(tabId);
   await chrome.alarms.clear(alarmName(tabId));
   await updateBadge();
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return false; // only our own popup/options may arm/disarm
-  (async () => {
+  serial(async () => {
     try {
       if (msg?.type === "arm") await arm(msg);
-      else if (msg?.type === "disarm") await removeTarget(msg.tabId);
+      else if (msg?.type === "disarm") await removeTarget(msg.tabId, true);
+      else if (msg?.type === "forget") await remember(null, null, msg.id);
       sendResponse({ ok: true });
     } catch {
       sendResponse({ ok: false }); // always respond so the popup never hangs
     }
-  })();
+  });
   return true; // keep the channel open for the async sendResponse
 });
 
 // Scroll preservation is opt-in: enabled in the popup AND backed by a granted
 // optional host permission. Both must hold or we plain-reload.
 async function scrollPreserveOn() {
-  const { preserveScroll } = await syncGet({ preserveScroll: false });
+  const { preserveScroll } = await chrome.storage.local.get({ preserveScroll: false });
   if (!preserveScroll) return false;
   return await chrome.permissions.contains({ origins: SCROLL_ORIGINS });
 }
@@ -143,141 +191,100 @@ async function captureScroll(tabId) {
   }
 }
 
-// Best-effort: scroll back once the reloaded tab reports "complete". If the SW
-// is torn down before that fires, the restore is simply skipped.
-function restoreScrollAfterLoad(tabId, pos) {
-  const onComplete = (changedId, info) => {
-    if (changedId !== tabId || info.status !== "complete") return;
-    chrome.tabs.onUpdated.removeListener(onComplete);
-    chrome.scripting
-      .executeScript({
-        target: { tabId },
-        func: (x, y) => window.scrollTo(x, y),
-        args: [pos.x, pos.y],
-      })
-      .catch(() => {});
+function watchLoad(id, url, pos) {
+  const clear = () => {
+    clearTimeout(timeout);
+    chrome.tabs.onUpdated.removeListener(onUpdate);
+    pending.delete(id);
   };
-  chrome.tabs.onUpdated.addListener(onComplete);
-}
-
-async function tryReload(tabId, preserve = false) {
-  // tab existence first — tab gone is terminal
-  try {
-    await chrome.tabs.get(tabId);
-  } catch {
-    return "gone";
-  }
-  const pos = preserve ? await captureScroll(tabId) : null;
-  try {
-    await chrome.tabs.reload(tabId, { bypassCache: true });
-  } catch {
-    return "fail";
-  }
-  if (pos && (pos.x || pos.y)) restoreScrollAfterLoad(tabId, pos);
-  return "ok";
-}
-
-chrome.alarms.onAlarm.addListener(async (alarm) => {
-  const tabId = tabIdFromAlarm(alarm.name);
-  if (tabId == null) return;
-
-  const targets = await getTargets();
-  if (!(tabId in targets)) {
-    await chrome.alarms.clear(alarm.name); // orphan alarm, no matching target
-    return;
-  }
-
-  let tab;
-  try {
-    tab = await chrome.tabs.get(tabId);
-  } catch {
-    await removeTarget(tabId);
-    return;
-  }
-  if (tab.audible) return; // skip cycle — tab playing audio; alarm repeats
-
-  const result = await tryReload(tabId, await scrollPreserveOn());
-  if (result === "gone") {
-    await removeTarget(tabId);
-    return;
-  }
-  if (result === "ok") await bumpStats(tabId);
-  if (result === "fail") {
-    // transient — retry once after 5s (best-effort; SW may sleep first)
-    setTimeout(() => {
-      (async () => {
-        const retry = await tryReload(tabId);
-        if (retry === "gone") await removeTarget(tabId);
-        else if (retry === "ok") await bumpStats(tabId);
-      })().catch(() => {});
-    }, 5000);
-  }
-  await updateBadge(); // resume single-tab countdown ticker after an SW wake
-});
-
-chrome.tabs.onRemoved.addListener(async (closedId) => {
-  const targets = await getTargets();
-  if (closedId in targets) await removeTarget(closedId);
-});
-
-chrome.tabs.onUpdated.addListener(async (updatedId, info) => {
-  if (info.title == null) return; // requires "tabs" permission to be delivered
-  const targets = await getTargets();
-  if (!(updatedId in targets)) return;
-  targets[updatedId].tabTitle = info.title;
-  await setTargets(targets);
-});
-
-// One-time migration from the single-target schema (<= 0.1.0).
-async function migrate() {
-  const old = await chrome.storage.local.get({ enabled: undefined, tabId: undefined });
-  if (old.enabled === undefined && old.tabId === undefined) return;
-  if (old.enabled && old.tabId != null) {
-    const { minutes, seconds, tabTitle, windowId } = await chrome.storage.local.get({
-      minutes: 15,
-      seconds: 0,
-      tabTitle: "",
-      windowId: null,
+  const onUpdate = (changed, info, tab) => {
+    if (changed !== id) return;
+    if (info.url && info.url !== url) return clear();
+    if (info.status !== "complete") return;
+    serial(async () => {
+      if (pending.get(id) !== clear) return;
+      clear();
+      if (tab.url !== url || !await scrollPreserveOn()) return;
+      await chrome.scripting.executeScript({
+        target: { tabId: id },
+        func: (expected, x, y) => { if (location.href === expected) window.scrollTo(x, y); },
+        args: [url, pos.x, pos.y],
+      });
     });
-    const targets = await getTargets();
-    targets[old.tabId] = { minutes, seconds, tabTitle, windowId };
-    await setTargets(targets);
-  }
-  await chrome.storage.local.remove(["enabled", "tabId", "tabTitle", "windowId"]);
+  };
+  const timeout = setTimeout(clear, 30000);
+  pending.set(id, clear);
+  chrome.tabs.onUpdated.addListener(onUpdate);
 }
 
-// Re-arm surviving targets. Note tab IDs do not persist across a browser restart,
-// so stale targets are pruned here.
+async function cycle(id, generation, retry = true) {
+  if ((await getTargets())[id]?.generation !== generation) return;
+  cancel(id);
+  const tab = await chrome.tabs.get(id).catch(() => null);
+  if (!tab) return removeTarget(id);
+  if (tab.audible || PROTECTED_URL.test(tab.url || "")) return;
+  const pos = await scrollPreserveOn() ? await captureScroll(id) : null;
+  const live = await chrome.tabs.get(id).catch(() => null);
+  if (!live) return removeTarget(id);
+  if (live.audible || live.url !== tab.url || live.pendingUrl) return;
+  if (pos && (pos.x || pos.y)) watchLoad(id, live.url, pos);
+  try {
+    await chrome.tabs.reload(id, { bypassCache: true });
+  } catch {
+    cancel(id);
+    if (retry) setTimeout(() => serial(() => cycle(id, generation, false)), 5000);
+    return;
+  }
+  await bumpStats(id);
+}
+
+chrome.alarms.onAlarm.addListener(alarm => serial(async () => {
+  const id = tabIdFromAlarm(alarm.name);
+  if (id == null) return;
+  const target = (await getTargets())[id];
+  if (!target) return chrome.alarms.clear(alarm.name);
+  if (alarm.scheduledTime < target.since) return;
+  await cycle(id, target.generation);
+}));
+
+chrome.tabs.onRemoved.addListener(id => serial(async () => {
+  if (id in await getTargets()) await removeTarget(id);
+}));
+
+chrome.tabs.onUpdated.addListener((id, info) => {
+  if (info.title == null) return;
+  return serial(async () => {
+    const targets = await getTargets();
+    if (!targets[id]) return;
+    targets[id].tabTitle = info.title;
+    await setTargets(targets);
+  });
+});
+
+// Never adopt IDs from durable legacy settings or from another profile.
 async function rehydrate() {
-  await migrate();
   const targets = await getTargets();
-  let changed = false;
-  for (const key of Object.keys(targets)) {
-    const t = targets[key];
-    const total = (t.minutes || 0) * 60 + (t.seconds || 0);
-    if (total < MIN_TOTAL_SECONDS) {
-      delete targets[key];
-      changed = true;
+  const alarms = await chrome.alarms.getAll();
+  for (const alarm of alarms) {
+    const id = tabIdFromAlarm(alarm.name);
+    if (id != null && !targets[id]) await chrome.alarms.clear(alarm.name);
+  }
+  for (const [id, target] of Object.entries(targets)) {
+    if (!await chrome.tabs.get(Number(id)).catch(() => null)) {
+      await removeTarget(Number(id));
       continue;
     }
-    try {
-      await chrome.tabs.get(Number(key));
-      const period = total / 60;
-      await chrome.alarms.create(alarmName(key), {
-        delayInMinutes: period,
-        periodInMinutes: period,
-      });
-    } catch {
-      delete targets[key];
-      changed = true;
+    const alarm = alarms.find(a => a.name === alarmName(id));
+    if (alarm?.periodInMinutes !== (target.minutes * 60 + target.seconds) / 60) {
+      try { await schedule(id, target); } catch { await removeTarget(Number(id)); }
     }
   }
-  if (changed) await setTargets(targets);
   await updateBadge();
 }
 
-chrome.runtime.onStartup.addListener(rehydrate);
-chrome.runtime.onInstalled.addListener(rehydrate);
-
-// SW (re)start: restore badge state, resuming the single-tab countdown ticker if armed.
-updateBadge();
+chrome.runtime.onStartup.addListener(() => serial(async () => {
+  if (!chrome.storage.session) await setTargets({});
+  await rehydrate();
+}));
+chrome.runtime.onInstalled.addListener(() => serial(rehydrate));
+serial(rehydrate);

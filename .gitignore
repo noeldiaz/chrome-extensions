@@ -19,3 +19,7 @@ npm-debug.log*
 
 # Note: each extension's compiled CSS (refresher/popup.css, screener/app.css) IS
 # committed so the extension loads unpacked without a build step.
+
+# QA harness output and Python venv
+tools/qa/coverage/
+tools/qa/.venv/

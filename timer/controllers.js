@@ -3,7 +3,7 @@
 // stopwatch survives the popup closing and stays in lock-step between the popup
 // and an open full-page tab. Pure formatting/maths live in lib.js.
 import { t } from "./i18n.js";
-import { SYNC_KEYS, syncGet, syncSet } from "./sync.js";
+import { SYNC_KEYS, syncGet, syncUpdate, isSyncOn } from "./sync.js";
 import { playChime, CHIME_DEFAULT, VOLUME_DEFAULT } from "./chimes.js";
 import {
   ALERT_DEFAULTS,
@@ -19,7 +19,7 @@ import {
   lapRows,
   pad2,
   remainingMs,
-  stopwatchElapsed,
+  stopwatchElapsed, mergeCollections, removeRow, chainBoundary,
   timerTickStep,
 } from "./lib.js";
 
@@ -127,15 +127,61 @@ async function load() {
 
 // Write each key to its area: synced preferences via the sync helper, running
 // state to local. Patches here are single-purpose, but partitioning keeps it safe.
-const persist = (patch) => {
-  Object.assign(state, patch);
+const persist = async (patch, baseline = state.timerCollections, original) => {
+  const expected = {};
   const local = {};
   const sync = {};
-  for (const [k, v] of Object.entries(patch)) (SYNC_SET.has(k) ? sync : local)[k] = v;
-  const writes = [];
-  if (Object.keys(local).length) writes.push(chrome.storage.local.set(local));
-  if (Object.keys(sync).length) writes.push(syncSet(sync));
-  return Promise.all(writes);
+  const previousAlerts = state.alerts;
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === "tm" || k === "timers") expected[k] = state[k];
+    (SYNC_SET.has(k) ? sync : local)[k] = v;
+  }
+  if (!patch.timerCollections) Object.assign(state, patch);
+  try {
+    if (Object.keys(sync).length) {
+      const defaults = Object.fromEntries(Object.keys(sync).map(k => [k, DEFAULTS[k]]));
+      await syncUpdate(defaults, current => {
+        const update = { ...sync };
+        if (sync.alerts) {
+          update.alerts = { ...ALERT_DEFAULTS, ...current.alerts };
+          for (const [k, v] of Object.entries(sync.alerts)) {
+            if (v !== previousAlerts[k]) update.alerts[k] = v;
+          }
+        }
+        if (sync.timerCollections) {
+          update.timerCollections = mergeCollections(baseline, sync.timerCollections, current.timerCollections);
+        }
+        return update;
+      });
+    }
+    if (local.tm || local.timers) {
+      const reply = await chrome.runtime.sendMessage({ type: "timer:commit", patch: local, expected: original || expected });
+      if (!reply?.ok) throw Error("Schedule rejected");
+    } else if (Object.keys(local).length) await chrome.storage.local.set(local);
+    return true;
+  } catch {
+    const failure = $("saveFailure");
+    failure.hidden = false;
+    $("saveReason").textContent = local.tm || local.timers
+      ? "Timer change unconfirmed. Background alerts may not run. Check the current timer before retrying."
+      : "Settings or collection not saved. Check storage and other edits. Your draft is held here until you leave.";
+    $("dismissChange").onclick = () => { failure.hidden = true; $("retryChange").onclick = null; };
+    $("retryChange").onclick = async () => {
+      failure.hidden = true;
+      // A retry must still match the original state and never replace a newer run.
+      await persist(patch, baseline, original || expected);
+    };
+    await load();
+    renderTimer();
+    renderMultiTimers();
+    renderCollectionBar();
+    renderLoadedName();
+    renderTimerControls();
+    renderAlarm();
+    renderFlash();
+    updateWakeLock();
+    return false;
+  }
 };
 
 // ---- clock ----------------------------------------------------------------
@@ -263,6 +309,7 @@ function renderClockControls() {
 }
 
 // ---- stopwatch ------------------------------------------------------------
+let lastLaps, lastPrecision;
 function renderStopwatch() {
   if (!els.swTime) return;
   const { running, laps } = state.sw;
@@ -279,7 +326,9 @@ function renderStopwatch() {
   const idle = !running && stopwatchElapsed(state.sw) === 0 && laps.length === 0;
   if (els.swSecond) els.swSecond.disabled = idle;
 
-  if (els.swLaps) {
+  if (els.swLaps && (lastLaps !== laps || lastPrecision !== state.swHundredths)) {
+    lastLaps = laps;
+    lastPrecision = state.swHundredths;
     const rows = lapRows(laps);
     const full = mode === "full"; // the tab page shows the lap list larger than the popup
     els.swLaps.replaceChildren();
@@ -493,11 +542,9 @@ function tmStart() {
   if (status === "running") {
     // pause
     persist({ tm: { ...state.tm, status: "paused", remaining: remainingMs(state.tm.endTime, now) } });
-    bg("timer:clear");
   } else if (status === "paused") {
     const endTime = now + state.tm.remaining;
     persist({ tm: { ...state.tm, status: "running", endTime } });
-    bg("timer:start", { endTime });
   } else {
     // idle or ended → (re)start. From idle read the inputs; from ended reuse duration.
     const fromInputs = status !== "ended";
@@ -508,7 +555,6 @@ function tmStart() {
     const patch = { tm: { status: "running", endTime, remaining: duration, duration } };
     if (fromInputs) patch.timerLast = Math.round(duration / 1000); // remember for the next open
     persist(patch);
-    bg("timer:start", { endTime });
   }
   renderTimer();
   updateWakeLock();
@@ -516,7 +562,6 @@ function tmStart() {
 
 function tmReset() {
   persist({ tm: { status: "idle", endTime: 0, remaining: 0, duration: 0 } });
-  bg("timer:clear");
   // reset always returns to 00:00:00 — drop any chosen preset too
   selectedPreset = null;
   clearInputs();
@@ -694,7 +739,7 @@ function chainSliceFor(id) {
 function chainIdsFor(id) {
   const { start, end } = chainSliceFor(id);
   if (start < 0) return [id];
-  return (state.timers || []).slice(start, end + 1).map((x) => x.id);
+  return state.timers.slice(start, end + 1).map((x) => x.id);
 }
 
 // Inline duration edit. Allowed when the timer is idle / paused / ended —
@@ -751,10 +796,21 @@ function openModal(buildCard) {
       if (prev && typeof prev.focus === "function") prev.focus();
       resolve(result);
     }
-    function onKey(e) { if (e.key === "Escape") close(null); }
+    function onKey(e) {
+      if ([...document.querySelectorAll('[role="dialog"]')].at(-1) !== card) return;
+      if (e.key === "Escape") close(null);
+      if (e.key !== "Tab") return;
+      const focusable = [...card.querySelectorAll("button:enabled,input:enabled")].filter(el => el.getClientRects().length);
+      const first = focusable[0], last = focusable.at(-1);
+      if (!card.contains(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first)?.focus();
+      }
+    }
     overlay.addEventListener("click", (e) => { if (e.target === overlay) close(null); });
     document.addEventListener("keydown", onKey);
     buildCard(card, close);
+    card.setAttribute("aria-label", card.firstElementChild?.textContent || "");
     overlay.append(card);
     document.body.append(overlay);
   });
@@ -784,7 +840,7 @@ function confirmModal({ title, body, confirmLabel, cancelLabel, danger = true })
     ok.addEventListener("click", () => close(true));
     row.append(cancel, ok);
     card.append(h, p, row);
-    setTimeout(() => ok.focus(), 0);
+    setTimeout(() => (danger ? cancel : ok).focus(), 0);
   });
 }
 
@@ -842,7 +898,6 @@ async function multiClearAll() {
     danger: true,
   });
   if (!ok) return;
-  for (const x of state.timers) bg("multi:clear", { id: x.id });
   multiAlerted.clear();
   // Wiping the list also drops the "currently loaded collection" label —
   // there's nothing left of it on the page.
@@ -860,7 +915,6 @@ async function multiResetAll() {
   });
   if (!ok) return;
   const timers = state.timers.map((x) => ({ ...x, status: "idle", endTime: 0, remaining: x.duration }));
-  for (const x of state.timers) bg("multi:clear", { id: x.id });
   multiAlerted.clear();
   persist({ timers });
   updateWakeLock();
@@ -880,7 +934,7 @@ async function updateLoadedCollection() {
   });
   if (!ok) return;
   const next = list.map((c, i) => (i === idx ? { name, items: collectionItemsFromState() } : c));
-  persist({ timerCollections: next });
+  await persist({ timerCollections: next }, list);
 }
 
 async function saveCurrentCollection() {
@@ -905,7 +959,7 @@ async function saveCurrentCollection() {
     ? list.map((c, i) => (i === existing ? entry : c))
     : [...list, entry];
   next.sort((a, b) => a.name.localeCompare(b.name));
-  persist({ timerCollections: next, timerCollectionLoaded: name });
+  await persist({ timerCollections: next, timerCollectionLoaded: name }, list);
 }
 
 async function loadCollection(name) {
@@ -922,7 +976,6 @@ async function loadCollection(name) {
     if (!ok) return;
   }
   // Clear running alarms for any current rows before they get replaced.
-  for (const x of state.timers || []) bg("multi:clear", { id: x.id });
   multiAlerted.clear();
   const timers = (c.items || []).slice(0, MULTI_CAP).map((it) => ({
     id: newMultiId(),
@@ -939,6 +992,7 @@ async function loadCollection(name) {
 }
 
 async function deleteCollection(name) {
+  const list = state.timerCollections || [];
   const ok = await confirmModal({
     title: t("mtDeleteCollectionTitle"),
     body: t("mtDeleteCollectionBody", name),
@@ -946,10 +1000,10 @@ async function deleteCollection(name) {
     danger: true,
   });
   if (!ok) return;
-  const next = (state.timerCollections || []).filter((c) => c.name !== name);
+  const next = list.filter((c) => c.name !== name);
   const patch = { timerCollections: next };
   if (state.timerCollectionLoaded === name) patch.timerCollectionLoaded = null;
-  persist(patch);
+  await persist(patch, list);
 }
 
 function openManageCollections() {
@@ -1172,7 +1226,8 @@ function chainSiblingsToReset(id) {
   chain.delete(id);
   if (!chain.size) return new Set();
   const active = new Set();
-  for (const x of state.timers || []) {
+  // A nonempty sibling set implies chainSliceFor found a row in this list.
+  for (const x of state.timers) {
     if (chain.has(x.id) && (x.status === "running" || x.status === "paused")) active.add(x.id);
   }
   return active;
@@ -1194,8 +1249,6 @@ function multiStart(id) {
     return x;
   });
   persist({ timers });
-  for (const cid of toReset) bg("multi:clear", { id: cid });
-  if (endTime) bg("multi:start", { id, endTime });
   updateWakeLock();
 }
 
@@ -1207,7 +1260,6 @@ function multiPause(id) {
       : x,
   );
   persist({ timers });
-  bg("multi:clear", { id });
   updateWakeLock();
 }
 
@@ -1227,8 +1279,6 @@ function multiResume(id) {
     return x;
   });
   persist({ timers });
-  for (const cid of toReset) bg("multi:clear", { id: cid });
-  if (endTime) bg("multi:start", { id, endTime });
   updateWakeLock();
 }
 
@@ -1244,7 +1294,6 @@ function multiRestart(id) {
     return x;
   });
   persist({ timers });
-  bg("multi:clear", { id }); // drop any lingering alarm
   updateWakeLock();
 }
 
@@ -1259,9 +1308,8 @@ async function multiRemove(id) {
     danger: true,
   });
   if (!ok) return;
-  const timers = (state.timers || []).filter((x) => x.id !== id);
+  const timers = removeRow(state.timers, id);
   persist({ timers });
-  bg("multi:clear", { id });
   multiAlerted.delete(id);
   updateWakeLock();
 }
@@ -1289,9 +1337,9 @@ function multiReorder(srcId, destId, dropAfter) {
   const without = list.filter((x) => !srcChainIds.has(x.id));
   const destIdx = without.findIndex((x) => x.id === destId);
   if (destIdx < 0) return;
-  const insertAt = destIdx + (dropAfter ? 1 : 0);
+  const insertAt = chainBoundary(without, destIdx, dropAfter);
   const next = [...without.slice(0, insertAt), ...moving, ...without.slice(insertAt)];
-  persist({ timers: next });
+  return persist({ timers: next });
 }
 
 function clearMtDropHints() {
@@ -1336,10 +1384,22 @@ function renderMultiTimers() {
     // so click-to-focus on the label and the buttons still works normally.
     const grip = document.createElement("button");
     grip.type = "button";
-    grip.tabIndex = -1;
+    grip.tabIndex = 0;
     grip.className = "fs-hide cursor-grab text-slate-300 hover:text-slate-500 focus:outline-none dark:text-slate-600 dark:hover:text-slate-300";
-    grip.title = t("multiReorder");
-    grip.setAttribute("aria-label", t("multiReorder"));
+    grip.title = t("multiReorder") + " · ↑ / ↓";
+    grip.setAttribute("aria-label", "Move timer " + (i + 1) + " with up or down arrow");
+    grip.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown");
+    grip.addEventListener("keydown", async event => {
+      if (!["ArrowUp", "ArrowDown"].includes(event.key)) return;
+      event.preventDefault();
+      const down = event.key === "ArrowDown";
+      const {start, end} = chainSliceFor(tim.id);
+      const other = state.timers[down ? end + 1 : start - 1];
+      if (!other || !await multiReorder(tim.id, other.id, down)) return;
+      const position = state.timers.findIndex(x => x.id === tim.id) + 1;
+      mtRows.get(tim.id).row.querySelector("[aria-keyshortcuts]").focus();
+      announce("Timer moved to position " + position + " of " + state.timers.length);
+    });
     grip.append(makeIcon("grip"));
     grip.addEventListener("pointerdown", () => { row.draggable = true; });
     grip.addEventListener("pointerup", () => { row.draggable = false; });
@@ -1610,15 +1670,14 @@ function tickMultiTimers() {
     if (which !== r.lastWhich) {
       setPrimaryIcon(r.primary, which);
       // Pause reads as the active state — paint it blue. Other icons revert.
-      r.primary?.classList.toggle("text-blue-600", which === "pause");
-      r.primary?.classList.toggle("dark:text-blue-400", which === "pause");
+      r.primary.classList.toggle("text-blue-600", which === "pause");
+      r.primary.classList.toggle("dark:text-blue-400", which === "pause");
       // The "stop" state is decorative — the reset button to the right does the
       // actual reset. Disable the primary so clicks don't trip the toggle.
-      if (r.primary) {
-        r.primary.disabled = ended;
-        r.primary.classList.toggle("opacity-30", ended);
-        r.primary.classList.toggle("cursor-not-allowed", ended);
-      }
+      // Inline editors have no primary button and are skipped above.
+      r.primary.disabled = ended;
+      r.primary.classList.toggle("opacity-30", ended);
+      r.primary.classList.toggle("cursor-not-allowed", ended);
       r.lastWhich = which;
     }
   }
@@ -1642,7 +1701,7 @@ function primeAudio() {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (Ctx) audioCtx = new Ctx();
   }
-  audioCtx?.resume?.();
+  audioCtx?.resume?.().catch(() => {});
 }
 
 function beep() {
@@ -1663,7 +1722,7 @@ function tick() {
   // consistent whether the timer ends with a window open or closed.
   if (state.tm.status === "running" && remainingMs(state.tm.endTime) <= 0 && alertedFor !== state.tm.endTime) {
     alertedFor = state.tm.endTime;
-    bg("timer:ended");
+    bg("timer:ended", { endTime: state.tm.endTime });
     fireAlerts();
     announce(t("notifyTitle"));
     renderTimer();
@@ -1677,7 +1736,7 @@ function tick() {
     for (const tim of state.timers) {
       if (tim.status === "running" && remainingMs(tim.endTime, now) <= 0 && multiAlerted.get(tim.id) !== tim.endTime) {
         multiAlerted.set(tim.id, tim.endTime);
-        bg("multi:ended", { id: tim.id });
+        bg("multi:ended", { id: tim.id, endTime: tim.endTime });
         if (!tim.silent) anyAudible = true;
       }
     }
@@ -1853,12 +1912,38 @@ export async function initApp(opts = {}) {
   });
 
   // Reflect changes made in the other surface (popup ↔ full page) live. Running
-  // state changes in local; synced preferences in sync (when on) or local (off),
-  // so we honour either area — newValue is authoritative whichever it came from.
-  chrome.storage.onChanged.addListener((changes, area) => {
+  // Live state always belongs to local. Reload only active preferences on
+  // a flag transition, including keys absent from the new area.
+  let preferencesVersion = 0;
+  const showWarning = text => {
+    if (!$("alertWarning")) return;
+    $("alertWarning").hidden = !text;
+    $("alertWarning").textContent = text;
+  };
+  const warnings = await chrome.storage.local.get({timerWarning: "", scheduleFailed: false});
+  showWarning(warnings.timerWarning);
+  if ($("scheduleWarning")) {
+    $("scheduleWarning").hidden = !warnings.scheduleFailed;
+    $("retryAlarms").onclick = () => bg("timer:reconcile");
+  }
+  chrome.storage.onChanged.addListener(async (changes, area) => {
+    if (changes.timerWarning) showWarning(changes.timerWarning.newValue);
+    if (changes.scheduleFailed) $("scheduleWarning").hidden = !changes.scheduleFailed.newValue;
     if (area !== "local" && area !== "sync") return;
-    for (const [key, { newValue }] of Object.entries(changes)) {
-      if (key in state && newValue !== undefined) state[key] = newValue;
+    if (area === "local") {
+      for (const [key, { newValue }] of Object.entries(changes)) {
+        if (Object.hasOwn(DEFAULTS, key) && !SYNC_SET.has(key)) state[key] = newValue ?? DEFAULTS[key];
+      }
+    }
+    if ("syncEnabled" in changes || Object.keys(changes).some(k => SYNC_SET.has(k))) {
+      const version = ++preferencesVersion;
+      const on = await isSyncOn();
+      const prefs = await chrome.storage[on ? "sync" : "local"].get(
+        Object.fromEntries(SYNC_KEYS.map(k => [k, DEFAULTS[k]])));
+      if (version !== preferencesVersion) return;
+      Object.assign(state, prefs, { alerts: { ...ALERT_DEFAULTS, ...prefs.alerts } });
+      renderPresets();
+      renderCollectionBar();
     }
     if ("tool" in changes) showPanel(state.tool);
     renderClockControls();
@@ -1908,6 +1993,7 @@ function wireFullscreen() {
   });
   document.addEventListener("fullscreenchange", apply);
   document.addEventListener("keydown", (e) => {
+    if (document.querySelector('[aria-modal="true"]')) return;
     const tag = e.target?.tagName || "";
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return;
     if (e.key === "f" || e.key === "F") btn?.click();

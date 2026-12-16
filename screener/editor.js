@@ -1,10 +1,10 @@
 import { loadTheme, wireTheme } from "./theme.js";
 import { localize, t } from "./i18n.js";
 import { FEATURES } from "./build-config.js";
-import { captureFilename, originPatternFromUrl } from "./lib.js";
+import { captureFilename, originPatternFromUrl, secureEndpoint } from "./lib.js";
 import { takeCapture } from "./idb.js";
 import { Annotator } from "./annotator.js";
-import { syncGet, isSyncOn } from "./sync.js";
+import { ticketSettings, isSyncOn } from "./sync.js";
 
 const stageEl = document.getElementById("stage");
 const emptyEl = document.getElementById("empty");
@@ -178,54 +178,100 @@ function setSubmitStatus(message, ok = true) {
   submitStatusEl.classList.toggle("dark:text-red-400", !ok);
 }
 
+let sending = false;
+let submitted = false;
+let revision = 0;
+let modalVersion = 0;
+let destination;
+let attempt;
+const field = id => document.getElementById(id);
+function previewContext() {
+  const m = current.meta || {};
+  let url = "";
+  if (/^https?:\/\//i.test(m.pageUrl)) {
+    const parsed = new URL(m.pageUrl);
+    url = parsed.origin + parsed.pathname;
+  }
+  const device = { userAgent: navigator.userAgent, viewport: { w: screen.width, h: screen.height }, devicePixelRatio };
+  field("destination").textContent = secureEndpoint(settings.endpoint)
+    ? "Send to " + new URL(settings.endpoint).origin : "An HTTPS destination is required.";
+  for (const [name, value] of [["Url", url], ["Title", m.pageTitle], ["Device", JSON.stringify(device)]]) {
+    const input = field("include" + name);
+    input.checked = false;
+    input.disabled = !value;
+    input.parentElement.hidden = !value;
+    field(name.toLowerCase() + "Preview").textContent = value;
+  }
+}
 function openSubmit() {
+  if (sending) return;
+  ++modalVersion;
+  submitted = false;
+  destination = { ...settings, revision };
   if (!anno) return;
   setSubmitStatus(settings.endpoint ? "" : t("setEndpointFirst"), !!settings.endpoint);
-  ticketTitleEl.value = current?.meta?.pageTitle || "";
+  previewContext();
   submitModalEl.hidden = false;
   ticketTitleEl.focus();
   ticketTitleEl.select();
 }
 
 function closeSubmit() {
+  ++modalVersion;
   submitModalEl.hidden = true;
+  submitEl.focus();
 }
 
 async function doSubmit() {
+  if (sending || submitted || submitModalEl.hidden) return;
+  const { endpoint, token } = destination;
+  const version = modalVersion;
+  const description = ticketDescEl.value.trim();
   const title = ticketTitleEl.value.trim();
   if (!title) return setSubmitStatus(t("titleRequired"), false);
-  if (!settings.endpoint) return setSubmitStatus(t("setEndpointFirst"), false);
-  const origin = originPatternFromUrl(settings.endpoint);
-  if (!origin) return setSubmitStatus(t("endpointInvalid"), false);
+  if (!endpoint || revision !== destination.revision) return setSubmitStatus(t("setEndpointFirst"), false);
+  const origin = originPatternFromUrl(endpoint);
+  if (!origin || !secureEndpoint(endpoint)) return setSubmitStatus(t("endpointInvalid"), false);
 
-  // permissions.request must be the first await so the user gesture survives.
-  const granted = await chrome.permissions.request({ origins: [origin] });
-  if (!granted) return setSubmitStatus(t("permissionDenied"), false);
-
+  sending = true;
   submitSendEl.disabled = true;
-  setSubmitStatus(t("sending"));
+  let timeout;
+  let posted = false;
+  const url = field("includeUrl").checked ? field("urlPreview").textContent : "";
+  const meta = field("includeDevice").checked ? JSON.parse(field("devicePreview").textContent) : {};
+  if (field("includeTitle").checked) meta.pageTitle = field("titlePreview").textContent;
   try {
-    const m = current?.meta || {};
+    const granted = await chrome.permissions.request({ origins: [origin] });
+    if (!granted) return setSubmitStatus(t("permissionDenied"), false);
+    if (version !== modalVersion || revision !== destination.revision) return setSubmitStatus(t("endpointInvalid"), false);
+    setSubmitStatus(t("sending"));
     const fd = new FormData();
     fd.append("title", title);
-    if (ticketDescEl.value.trim()) fd.append("description", ticketDescEl.value.trim());
-    fd.append("screenshot", await annotatedBlob(), captureName());
-    if (m.pageUrl) fd.append("page_url", m.pageUrl);
-    fd.append(
-      "meta",
-      JSON.stringify({
-        mode: m.mode || null,
-        pageTitle: m.pageTitle || null,
-        capturedAt: m.capturedAt || null,
-        userAgent: navigator.userAgent,
-        viewport: { w: window.screen?.width || null, h: window.screen?.height || null },
-        devicePixelRatio: window.devicePixelRatio || 1,
-      }),
-    );
+    if (description) fd.append("description", description);
+    const screenshot = await annotatedBlob();
+    fd.append("screenshot", screenshot, "screenshot.png");
+    if (url) fd.append("page_url", url);
+    if (Object.keys(meta).length) fd.append("meta", JSON.stringify(meta));
 
     const headers = { Accept: "application/json" };
-    if (settings.token) headers.Authorization = `Bearer ${settings.token}`;
-    const res = await fetch(settings.endpoint, { method: "POST", headers, body: fd });
+    const live = await ticketSettings();
+    if (version !== modalVersion || revision !== destination.revision || live.endpoint !== endpoint || live.token !== token) {
+      return setSubmitStatus(t("endpointInvalid"), false);
+    }
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const controller = new AbortController();
+    timeout = setTimeout(() => controller.abort(), 30000);
+    // Reuse a key for the same rendered image and approved form after an uncertain response.
+    const image = new Uint8Array(await screenshot.arrayBuffer());
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", image)));
+    const signature = JSON.stringify([endpoint, title, description, url, meta, digest]);
+    if (attempt?.signature !== signature) attempt = { signature, key: crypto.randomUUID() };
+    headers["Idempotency-Key"] = attempt.key;
+    if (version !== modalVersion || revision !== destination.revision) return setSubmitStatus(t("endpointInvalid"), false);
+    posted = true;
+    const res = await fetch(endpoint, {
+      method: "POST", headers, body: fd, signal: controller.signal, redirect: "error", credentials: "omit",
+    });
 
     if (res.ok) {
       let data = {};
@@ -236,7 +282,9 @@ async function doSubmit() {
       }
       const ref = data.url || (data.id != null ? `#${data.id}` : "");
       setSubmitStatus(t("ticketSubmitted", [ref ? " — " + ref : ""]));
-      setTimeout(closeSubmit, 1600);
+      submitted = true;
+      attempt = null;
+      setTimeout(() => { if (version === modalVersion) closeSubmit(); }, 1600);
     } else {
       let msg = "";
       try {
@@ -247,8 +295,10 @@ async function doSubmit() {
       setSubmitStatus(t("submitFailedStatus", [String(res.status), msg ? ": " + msg : ""]), false);
     }
   } catch (e) {
-    setSubmitStatus(t("errSubmit", [e?.message || String(e)]), false);
+    setSubmitStatus(posted ? "Delivery uncertain. Check the ticket system before retrying to avoid a duplicate." : t("errSubmit", [e?.message || String(e)]), false);
   } finally {
+    clearTimeout(timeout);
+    sending = false;
     submitSendEl.disabled = false;
   }
 }
@@ -267,18 +317,21 @@ async function init() {
       return;
     }
     const m = current.meta || {};
+    if (m.mode === "fullscreen") m.pageUrl = m.pageTitle = "";
+    field("partial").hidden = !m.truncated;
     metaEl.textContent = m.pageTitle || m.pageUrl || "";
     document.title = m.pageTitle ? `Screener — ${m.pageTitle}` : t("titleEditor");
 
-    anno = new Annotator(stageEl);
-    anno.onChange = (canUndo, canRedo) => {
+    const pending = new Annotator(stageEl);
+    pending.onChange = (canUndo, canRedo) => {
       undoEl.disabled = !canUndo;
       redoEl.disabled = !canRedo;
     };
-    anno.onZoom = (pct) => (zoomLabelEl.textContent = pct + "%");
-    await anno.load(current.dataUrl);
+    pending.onZoom = (pct) => (zoomLabelEl.textContent = pct + "%");
+    await pending.load(current.dataUrl);
 
-    settings = await syncGet({ endpoint: "", token: "" });
+    settings = await ticketSettings();
+    anno = pending;
     downloadEl.disabled = false;
     copyEl.disabled = false;
     applySubmitVisibility();
@@ -300,11 +353,23 @@ function applySubmitVisibility() {
 // Keep settings fresh if the user edits Options in another tab (or another
 // signed-in device, when sync is on — those changes land in the sync area).
 chrome.storage.onChanged.addListener(async (changes, area) => {
-  const active = (await isSyncOn()) ? "sync" : "local";
-  if (area !== active) return;
-  if (changes.endpoint) settings.endpoint = changes.endpoint.newValue || "";
-  if (changes.token) settings.token = changes.token.newValue || "";
-  if (changes.endpoint) applySubmitVisibility();
+  if (!changes.syncEnabled && !changes.endpoint && !changes.token) return;
+  if (!changes.syncEnabled && !changes.token && area !== (await isSyncOn() ? "sync" : "local")) return;
+  const seq = ++revision;
+  const live = await ticketSettings();
+  if (seq !== revision) return;
+  settings = live;
+  applySubmitVisibility();
+});
+
+submitModalEl.addEventListener("keydown", e => {
+  if (e.key === "Escape") closeSubmit();
+  if (e.key !== "Tab") return;
+  const fields = [...submitModalEl.querySelectorAll("input:enabled,textarea:enabled,button:enabled")];
+  if (document.activeElement === (e.shiftKey ? fields[0] : fields.at(-1))) {
+    e.preventDefault();
+    (e.shiftKey ? fields.at(-1) : fields[0]).focus();
+  }
 });
 
 downloadEl.addEventListener("click", download);

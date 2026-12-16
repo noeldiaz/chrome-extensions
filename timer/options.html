@@ -6,6 +6,9 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body class="invisible flex min-h-screen flex-col bg-slate-100 text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+    <div id="writeError" hidden role="alert" class="p-2 text-sm text-red-500">Changes not saved. Check storage and retry before closing.
+      <button id="retrySettings" type="button" class="underline">Retry</button>
+    </div>
     <header class="sticky top-0 z-10 border-b border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
       <div class="mx-auto flex w-full max-w-xl items-center justify-between px-6 py-3">
         <div class="flex items-center gap-2">
@@ -213,7 +216,7 @@
               <label class="flex cursor-pointer items-start justify-between gap-4">
                 <span>
                   <span class="text-sm font-medium" data-i18n="optAlertSound">Play a sound</span>
-                  <span class="opt-hint block" data-i18n="optAlertSoundHint">A short chime, played by whichever Timer window is open.</span>
+                  <span class="opt-hint block" data-i18n="optAlertSoundHint">Background chimes depend on browser support. Enable notifications under General for another alert.</span>
                 </span>
                 <input id="alert-sound" type="checkbox" class="mt-0.5 h-5 w-5 shrink-0 accent-blue-600" />
               </label>

@@ -3,7 +3,7 @@
 // on the page. Returns the results to the caller. The 256KB jsQR payload is why
 // this runs on demand via scripting.executeScript, not as a declared content
 // script. Cross-origin images without CORS taint the canvas and are skipped.
-(() => {
+(async () => {
   const MIN = 40; // px; skip favicon-sized graphics that can't hold a QR
   const CAP = 1024; // downscale the long edge before decoding (jsQR is slow on huge images)
   const MAX_ELEMENTS = 400; // bound the work on image-heavy pages
@@ -35,10 +35,19 @@
     }
   }
 
-  for (const img of document.images) {
+  let deadline = performance.now() + 10;
+  async function yieldPage() {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    deadline = performance.now() + 10;
+  }
+  for (const img of document.querySelectorAll("img")) {
+    if (scanned >= MAX_ELEMENTS) break;
+    if (performance.now() >= deadline) await yieldPage();
     tryDecode(img, img.naturalWidth, img.naturalHeight, img.currentSrc || img.src);
   }
   for (const cv of document.querySelectorAll("canvas")) {
+    if (scanned >= MAX_ELEMENTS) break;
+    if (performance.now() >= deadline) await yieldPage();
     tryDecode(cv, cv.width, cv.height, null);
   }
   return { results, tainted, scanned };

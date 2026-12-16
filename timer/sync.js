@@ -23,4 +23,4 @@ export const SYNC_KEYS = [
   "chimeVolume",
   "timerCollections",
 ];
-export const { isSyncOn, syncGet, syncSet, syncRemove, setSyncEnabled } = createSync(SYNC_KEYS);
+export const { isSyncOn, syncGet, syncSet, syncUpdate, syncRemove, setSyncEnabled } = createSync(SYNC_KEYS);

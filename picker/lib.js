@@ -413,3 +413,19 @@ export function exportPalette(stops, format = "css", name = "color") {
     return `'${name}': {\n${norm.map(([l, h]) => `  '${l}': '${h}',`).join("\n")}\n},`;
   return norm.map(([l, h]) => `--${name}-${l}: ${h};`).join("\n");
 }
+
+// Never evict or rename an existing favorite during a merge.
+export function mergeFavorites(saved, incoming) {
+  if (!Array.isArray(incoming)) throw TypeError("JSON");
+  const seen = new Set(saved.map(f => normalizeHex(f.hex)));
+  const added = [];
+  for (const item of incoming) {
+    const hex = normalizeHex(item?.hex);
+    if (!hex || (item.name != null && typeof item.name !== "string")) throw TypeError("HEX");
+    if (seen.has(hex)) continue;
+    seen.add(hex);
+    added.push({ hex, name: item.name ?? "" });
+  }
+  if (added.length && saved.length + added.length > 100) throw RangeError("100");
+  return [...added, ...saved];
+}

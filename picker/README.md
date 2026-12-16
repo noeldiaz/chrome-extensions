@@ -21,7 +21,7 @@ tabs — **Color**, **Page**, **Tools**.
 - **Recent colors** — your last 12 picks; remove individually or clear all (with confirmation). The most recent is restored on open. The popup shows the latest few with a *More* link into Settings.
 - **Manual choice** (Tools) — a native color box (and the fallback where EyeDropper is unsupported, e.g. Safari/Firefox).
 - **Sync across devices** — an opt-in toggle (Settings) that keeps your settings, favorites, and recent colors in `chrome.storage.sync` across signed-in devices. Off by default; everything stays local otherwise.
-- **Backup & restore** — export all your settings and data to a JSON file, or import one to restore them on another machine (Settings → Backup & restore). Imports are confirmed first and replace what's on the device.
+- **Backup & restore** — export portable settings to a JSON file, or import one to restore them on another machine (Settings → Backup & restore). Review differences before confirming. Restoring turns off sync on this device and leaves the account copy intact.
 - **Dark mode**, and a keyboard shortcut **Alt+Shift+P** (rebindable at `chrome://extensions/shortcuts`).
 
 ## Permissions

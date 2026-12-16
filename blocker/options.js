@@ -1,14 +1,19 @@
+import { chooseSettings } from "./sync-core.js";
+import { clearLogs } from "./audit.js";
 // Blocker options page. Carries the "Sync across devices" toggle plus the same
 // light/dark theme wiring the popup uses (Blocker has no shared theme module,
 // so it's inlined here) and localization.
 
 import { localize, t } from "./i18n.js";
-import { syncGet, syncSet, isSyncOn, setSyncEnabled } from "./sync.js";
-import { downloadBackup, parseBackup, restoreBackup } from "./backup.js";
+import { syncGet, editAllowed, isSyncOn, setSyncEnabled } from "./sync.js";
+import { downloadBackup, reviewRestore, readBackup, restoreBackup, recoverBackup } from "./backup.js";
 import { confirmDialog } from "./dialog.js";
 import { normalizeRule, addDomain, removeDomain, effectiveAllowed, buildPolicyReg, buildPolicyJson } from "./lib.js";
 import { pinPad } from "./pinpad.js";
 import { hashPin } from "./pin.js";
+
+// Keep settings reachable if recovery fails. A pending journal still blocks export.
+await recoverBackup().catch(() => {});
 
 const APP = "blocker";
 
@@ -168,11 +173,11 @@ const syncToggleEl = document.getElementById("syncToggle");
 syncToggleEl.addEventListener("change", async (e) => {
   const on = e.target.checked;
   try {
-    await setSyncEnabled(on);
+    if (await setSyncEnabled(on, chooseSettings) === false) { e.target.checked = !on; return; }
     location.reload();
   } catch (err) {
     e.target.checked = !on; // revert (e.g. over the sync quota)
-    console.error(t("optSyncErr", String(err?.message || err)));
+    alert(t("optSyncErr", String(err?.message || err)));
   }
 });
 
@@ -187,7 +192,8 @@ function backupFlash(msg, ok = true) {
 
 document.getElementById("exportBtn").addEventListener("click", async () => {
   try {
-    await downloadBackup(APP);
+    await downloadBackup(APP, null, document.getElementById("includePrivate").checked);
+    document.getElementById("includePrivate").checked = false;
     backupFlash(t("backupExported"));
   } catch (err) {
     backupFlash(t("backupErr", String(err?.message || err)), false);
@@ -200,16 +206,17 @@ importFileEl.addEventListener("change", async () => {
   const file = importFileEl.files?.[0];
   importFileEl.value = ""; // let the same file be re-picked later
   if (!file) return;
-  let data;
+  let data, preview;
   try {
-    data = parseBackup(await file.text(), APP); // err.message is an i18n key
+    data = await readBackup(file, APP); // err.message is an i18n key
+    preview = await reviewRestore(data);
   } catch (err) {
-    backupFlash(t(err.message), false);
+    backupFlash(t(err.message) || "Could not review this backup. Check storage and retry.", false);
     return;
   }
   const ok = await confirmDialog({
     title: t("importTitle"),
-    body: t("importBody"),
+    body: preview,
     confirmLabel: t("importConfirm"),
     cancelLabel: t("cancel"),
   });
@@ -321,7 +328,7 @@ clearLogEl.addEventListener("click", async () => {
     cancelLabel: t("cancel"),
   });
   if (!ok) return;
-  await chrome.storage.local.set({ blockedLog: [], auditLog: [] });
+  await clearLogs();
   await renderLog();
 });
 
@@ -419,8 +426,7 @@ async function addAllow(e) {
     addInputEl.focus();
     return;
   }
-  const { allowed = [] } = await syncGet({ allowed: [] });
-  await syncSet({ allowed: addDomain(allowed, domain) });
+  if (!await editAllowed(allowed => addDomain(allowed, domain))) return;
   addInputEl.value = "";
   await renderAllowed();
 }
@@ -434,8 +440,7 @@ async function removeAllow(domain) {
     cancelLabel: t("cancel"),
   });
   if (!ok) return;
-  const { allowed = [] } = await syncGet({ allowed: [] });
-  await syncSet({ allowed: removeDomain(allowed, domain) });
+  if (!await editAllowed(allowed => removeDomain(allowed, domain))) return;
   await renderAllowed();
 }
 
@@ -450,7 +455,7 @@ async function clearAllAllowed() {
     cancelLabel: t("cancel"),
   });
   if (!ok) return;
-  await syncSet({ allowed: [] });
+  if (!await editAllowed(current => JSON.stringify(current) === JSON.stringify(allowed) ? [] : null)) return;
   await renderAllowed();
 }
 
@@ -462,20 +467,26 @@ async function bulkAdd() {
     .map((s) => s.trim())
     .filter(Boolean);
   if (!tokens.length) return;
-  let { allowed = [] } = await syncGet({ allowed: [] });
+  const valid = tokens.map(normalizeRule).filter(Boolean);
+  const invalid = tokens.length - valid.length;
   let added = 0;
-  let invalid = 0;
-  for (const tok of tokens) {
-    const d = normalizeRule(tok);
-    if (!d) {
-      invalid++;
-      continue;
+  try {
+    if (!await editAllowed(allowed => {
+      const merged = new Set(allowed);
+      const size = merged.size;
+      for (const entry of valid) merged.add(entry);
+      added = merged.size - size;
+      return [...merged].sort();
+    })) {
+      bulkStatusEl.textContent = "List locked. Your draft is kept. Retry after unlocking.";
+      return;
     }
-    const next = addDomain(allowed, d);
-    if (next.length !== allowed.length) added++; // not a duplicate
-    allowed = next;
+  } catch (err) {
+    bulkStatusEl.textContent = /quota/i.test(err.message)
+      ? "Storage limit reached. Try a smaller list or disable sync. Your draft is kept."
+      : "Could not save the latest list. Your draft is kept. Check changes and retry.";
+    return; // keep the draft for correction or a smaller batch
   }
-  await syncSet({ allowed });
   bulkInputEl.value = "";
   bulkStatusEl.textContent = t("bulkAddResult", [String(added), String(invalid)]);
   await renderAllowed();

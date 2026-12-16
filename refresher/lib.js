@@ -1,7 +1,11 @@
 // Pure, dependency-free helpers shared by popup.js and background.js.
 // No DOM, no chrome APIs — unit-testable headless with node:test.
 
-export const MIN_TOTAL_SECONDS = 30; // Chrome clamps periodic alarms below this
+export function minimumSeconds(ua) {
+  const major = Number(/(?:Chrome|Chromium)\/(\d+)/.exec(ua)?.[1]);
+  return major >= 120 ? 30 : 60;
+}
+export const MIN_TOTAL_SECONDS = minimumSeconds(navigator.userAgent);
 export const MAX_MINUTES = 1440;
 export const ALARM_PREFIX = "refresher-tick:"; // alarm name per tab: refresher-tick:<tabId>
 

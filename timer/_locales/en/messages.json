@@ -183,7 +183,7 @@
   "optAlerts": { "message": "When a countdown ends" },
   "optAlertsHint": { "message": "Pick how Timer lets you know a countdown has finished." },
   "optAlertSound": { "message": "Play a sound" },
-  "optAlertSoundHint": { "message": "A short chime, played by whichever Timer window is open." },
+  "optAlertSoundHint": { "message": "Background chimes depend on browser support. Enable notifications under General for another alert." },
   "optChime": { "message": "Chime sound" },
   "optChimeHint": { "message": "Pick the end-of-countdown sound." },
   "optChimeVolume": { "message": "Volume" },

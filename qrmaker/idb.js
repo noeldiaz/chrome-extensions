@@ -24,14 +24,29 @@ function open() {
   });
 }
 
+export async function logoHash(dataUrl) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(dataUrl));
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function resolveLogo(config, allowLegacy) {
+  if (config.logoId == null) return null;
+  const logos = await getLogos();
+  if (!config.logoHash) return allowLegacy ? logos.find(l => l.id === config.logoId) : null;
+  for (const logo of logos) {
+    if (await logoHash(logo.dataUrl) === config.logoHash) return logo;
+  }
+  return null;
+}
+
 export async function addLogo(dataUrl) {
   const db = await open();
   try {
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, "readwrite");
       const req = tx.objectStore(STORE).add({ dataUrl, createdAt: Date.now() });
-      req.onsuccess = () => resolve(req.result);
-      tx.onerror = () => reject(tx.error);
+      tx.oncomplete = () => resolve(req.result);
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("AbortError"));
     });
   } finally {
     db.close();
@@ -60,7 +75,7 @@ export async function deleteLogo(id) {
       const tx = db.transaction(STORE, "readwrite");
       tx.objectStore(STORE).delete(id);
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("AbortError"));
     });
   } finally {
     db.close();
@@ -99,7 +114,7 @@ export async function addHistory(entry) {
         }
       };
       tx.oncomplete = () => resolve(resultId);
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("AbortError"));
     });
   } finally {
     db.close();
@@ -113,9 +128,17 @@ export async function updateHistoryItem(id, entry) {
   try {
     await new Promise((resolve, reject) => {
       const tx = db.transaction(HISTORY, "readwrite");
-      tx.objectStore(HISTORY).put({ ...entry, id, date: Date.now() });
+      const store = tx.objectStore(HISTORY);
+      const existing = store.get(id);
+      existing.onsuccess = () => {
+        if (!existing.result) {
+          reject(new Error("History entry deleted"));
+          return tx.abort();
+        }
+        store.put({ ...entry, id, date: Date.now() });
+      };
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("AbortError"));
     });
   } finally {
     db.close();
@@ -158,7 +181,7 @@ export async function deleteHistoryItem(id) {
       const tx = db.transaction(HISTORY, "readwrite");
       tx.objectStore(HISTORY).delete(id);
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("AbortError"));
     });
   } finally {
     db.close();
@@ -172,7 +195,7 @@ export async function clearHistory() {
       const tx = db.transaction(HISTORY, "readwrite");
       tx.objectStore(HISTORY).clear();
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("AbortError"));
     });
   } finally {
     db.close();
@@ -206,12 +229,18 @@ export async function importAll(data) {
   try {
     await new Promise((resolve, reject) => {
       const tx = db.transaction([STORE, HISTORY], "readwrite");
-      const logos = tx.objectStore(STORE);
-      const history = tx.objectStore(HISTORY);
-      logos.clear();
-      history.clear();
-      for (const r of data?.logos || []) logos.put(r);
-      for (const r of data?.history || []) history.put(r);
+      try {
+        for (const name of [STORE, HISTORY]) {
+          if (!(name in data)) continue;
+          const store = tx.objectStore(name);
+          store.clear();
+          for (const record of data[name]) store.add(record);
+        }
+      } catch (error) {
+        tx.abort();
+        reject(error);
+        return;
+      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);

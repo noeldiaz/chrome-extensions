@@ -30,6 +30,10 @@ devices** (see below), in which case your design presets and default preset roam
 through your own browser account. Uninstalling the extension, or clearing the
 extension's storage, removes it.
 
+## Sensitive codes
+
+Recognized personal and credential payloads skip automatic history on copy and download. Save in the editor asks for confirmation. Detection cannot identify every secret in ordinary text. Older records remain until you clear them or they age out of the 200-entry limit. Sensitive entries are masked in the list. History is optional in unencrypted backups. Protect the files and remove them separately.
+
 ## Sync across devices
 
 QRmaker has an optional **Sync across devices** toggle in Settings. It is **off

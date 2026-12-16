@@ -1,10 +1,11 @@
 # Security Policy
 
-This repo holds several independent Manifest V3 Chrome extensions
-(`refresher`, `screener`, `qrmaker`, `picker`, `blocker`). All of them run
-locally in the browser, make no network requests of their own, and store data
-in `chrome.storage` (locally by default; optionally roamed through the user's
-own browser-account sync). None collect or transmit data to the developer.
+This repository contains Blocker, Picker, QRmaker, Refresher, Screener and Timer.
+They use extension storage and optional browser-account sync. QRmaker and
+Screener also use IndexedDB. Screener can submit images, metadata and credentials
+to configured ticket endpoints. QRmaker can fetch authorized remote images.
+Timer keeps running state local. Named collections and alert settings may sync.
+Treat exports and local history as sensitive.
 
 ## Reporting a vulnerability
 

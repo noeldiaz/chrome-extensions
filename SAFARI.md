@@ -18,6 +18,10 @@ releases, don't commit them.
 Safari packaging/signing is the bulk of this doc; the [Firefox](#firefox) and
 [Edge](#edge) sections at the end cover those targets.
 
+## Timer
+
+Safari and Firefox packages omit the offscreen player and permission. Test sound with a page open, background notifications and alarm timing separately. Validate desktop shortcuts and notification buttons on each target before claiming parity. Edge uses the Chromium player.
+
 ## Requirements
 
 - macOS with **Xcode** installed.

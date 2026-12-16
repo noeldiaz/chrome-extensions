@@ -19,7 +19,7 @@
 
   "optBackup": { "message": "Backup & restore" },
   "optBackupHint": {
-    "message": "Export all your settings and data to a JSON file, or import one to restore them on another machine. Importing replaces what’s on this device."
+    "message": "Export settings and logos. History is optional. Restore affects this device only."
   },
   "optExport": { "message": "Export backup" },
   "optImport": { "message": "Import backup" },
@@ -34,7 +34,7 @@
   },
   "importTitle": { "message": "Restore from backup?" },
   "importBody": {
-    "message": "This replaces all of QRmaker’s current settings and data — including saved logos and created-code history — on this device with the file’s contents. This can’t be undone."
+    "message": "Review settings before replacing them on this device."
   },
   "importConfirm": { "message": "Restore" },
   "viewCreatedCodes": { "message": "View created codes" },

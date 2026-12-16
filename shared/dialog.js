@@ -58,7 +58,7 @@ export function confirmDialog({ title = "", body = "", confirmLabel = "OK", canc
     }
     function onKey(e) {
       if (e.key === "Escape") return close(false);
-      if (e.key === "Enter") return close(true);
+      // Leave Enter and Space to the focused button’s native click handler.
       if (e.key === "Tab") {
         // trap focus between the two buttons
         if (!e.shiftKey && document.activeElement === ok) {
@@ -82,6 +82,6 @@ export function confirmDialog({ title = "", body = "", confirmLabel = "OK", canc
     card.append(...text, row);
     overlay.append(card);
     document.body.append(overlay);
-    ok.focus();
+    cancel.focus();
   });
 }

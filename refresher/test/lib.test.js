@@ -127,3 +127,14 @@ test("statsLabel summarizes count and last refresh", () => {
   assert.equal(statsLabel(12, now - 34_000, now), "12× · 34s ago");
   assert.equal(statsLabel(3, null, now), "3×"); // counted but no timestamp
 });
+
+test("relative time defaults to wall clock", () => {
+  assert.equal(relativeTime(Date.now()+5000), "0s ago");
+});
+
+test("interval floor follows scheduler capability", async () => {
+  const {minimumSeconds} = await import("../lib.js");
+  assert.equal(minimumSeconds("Chrome/119.0"),60);
+  assert.equal(minimumSeconds("Chrome/120.0"),30);
+  assert.equal(minimumSeconds("unknown"),60);
+});

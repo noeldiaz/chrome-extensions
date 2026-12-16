@@ -3,5 +3,5 @@
 // map, and transient state (enabled/tabId) stay local. See shared/README.md.
 import { createSync } from "./sync-core.js";
 
-export const SYNC_KEYS = ["preserveScroll", "minutes", "seconds"];
-export const { isSyncOn, syncGet, syncSet, syncRemove, setSyncEnabled } = createSync(SYNC_KEYS);
+export const SYNC_KEYS = ["minutes", "seconds"];
+export const { isSyncOn, syncGet, syncSet, syncUpdate, syncRemove, setSyncEnabled } = createSync(SYNC_KEYS);

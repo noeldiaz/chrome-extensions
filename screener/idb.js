@@ -34,12 +34,23 @@ export async function putCapture(id, value) {
 }
 
 // Read once and remove — captures are transient and should not linger on disk.
+const TTL = 5 * 60 * 1000;
+
+export async function dropCapture(id) {
+  const db = await open();
+  try { await run(db, "readwrite", store => store.delete(id)); }
+  finally { db.close(); }
+}
+
 export async function takeCapture(id) {
   const db = await open();
   try {
-    const value = await run(db, "readonly", (store) => store.get(id));
-    if (value !== undefined) await run(db, "readwrite", (store) => store.delete(id));
-    return value;
+    const value = await run(db, "readwrite", store => {
+      const req = store.get(id);
+      req.onsuccess = () => { if (req.result !== undefined) store.delete(id); };
+      return req;
+    });
+    if (Number.isFinite(value?._ts) && value._ts >= Date.now() - TTL) return value;
   } finally {
     db.close();
   }
@@ -47,7 +58,7 @@ export async function takeCapture(id) {
 
 // Drop captures the editor never picked up (tab closed before load), so
 // screenshots don't linger on disk.
-export async function purgeStale(maxAgeMs = 5 * 60 * 1000) {
+export async function purgeStale(maxAgeMs = TTL) {
   const db = await open();
   const cutoff = Date.now() - maxAgeMs;
   try {

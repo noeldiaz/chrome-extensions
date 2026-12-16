@@ -1,4 +1,4 @@
-import { degToRad } from "./lib.js";
+import { sensitivePayload, degToRad } from "./lib.js";
 import { getHistory, deleteHistoryItem, clearHistory } from "./idb.js";
 import { initTheme } from "./theme.js";
 import { iconEdit, iconTrash } from "./icons.js";
@@ -71,18 +71,19 @@ function row(item) {
   const el = document.createElement("div");
   el.className =
     "flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-700 dark:bg-slate-800";
-  el.appendChild(thumb(item.content, item.config));
+  const hidden = sensitivePayload(item.content);
+  if (!hidden) el.appendChild(thumb(item.content, item.config));
 
   const body = document.createElement("div");
   body.className = "min-w-0 flex-1";
   const content = document.createElement("p");
   content.className = "break-all text-sm text-slate-800 dark:text-slate-100";
-  content.textContent = item.content;
+  content.textContent = hidden ? "Sensitive code — open to review" : item.content;
   body.appendChild(content);
   const meta = document.createElement("p");
   meta.className = "mt-0.5 truncate text-xs text-slate-400 dark:text-slate-500";
-  meta.textContent = item.source ? `${fmtDate(item.date)} · ${item.source}` : fmtDate(item.date);
-  if (item.source) meta.title = item.source;
+  meta.textContent = !hidden && item.source ? `${fmtDate(item.date)} · ${item.source}` : fmtDate(item.date);
+  if (!hidden && item.source) meta.title = item.source;
   body.appendChild(meta);
   el.appendChild(body);
 
@@ -140,8 +141,10 @@ async function render() {
   let items = [];
   try {
     items = await getHistory();
-  } catch {
-    items = [];
+  } catch (e) {
+    els.empty.textContent = t("errLoadCode", [e?.message || String(e)]);
+    els.empty.hidden = false;
+    return;
   }
   els.list.replaceChildren(...items.map(row));
   if (items.length === 0) {

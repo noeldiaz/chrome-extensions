@@ -15,7 +15,7 @@
 
   "optSync": { "message": "Sync across devices" },
   "optSyncHint": {
-    "message": "Keep your refresh defaults (interval and scroll preservation) in sync across the devices where you’re signed in to this browser. Off by default."
+    "message": "Sync refresh intervals. Scroll restoration and permissions stay on this device."
   },
   "optSyncErr": {
     "message": "Couldn’t turn on sync: $error$",
@@ -25,7 +25,7 @@
   "cancel": { "message": "Cancel" },
   "optBackup": { "message": "Backup & restore" },
   "optBackupHint": {
-    "message": "Export all your settings and data to a JSON file, or import one to restore them on another machine. Importing replaces what’s on this device."
+    "message": "Export interval and theme. Scroll access and live tab schedules stay here. Restore affects this device only."
   },
   "optExport": { "message": "Export backup" },
   "optImport": { "message": "Import backup" },
@@ -40,7 +40,7 @@
   },
   "importTitle": { "message": "Restore from backup?" },
   "importBody": {
-    "message": "This replaces all of Refresher’s current settings and data on this device with the file’s contents. This can’t be undone."
+    "message": "Review settings before replacing them on this device."
   },
   "importConfirm": { "message": "Restore" },
 

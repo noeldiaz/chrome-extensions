@@ -266,3 +266,28 @@ test("parseStructured dispatches by kind", () => {
   assert.equal(parseStructured("wifi", "WIFI:T:WPA;S:Net;;").ssid, "Net");
   assert.equal(parseStructured("text", "anything"), null);
 });
+
+test("geo uses complete bounded decimals", () => {
+  for (const [lat, lng] of [[90, 180], [-90, -180], [0, 0]]) {
+    assert.equal(buildGeo({ lat, lng }), "geo:" + lat + "," + lng);
+  }
+  for (const lat of ["", "  ", "1.5x", "Infinity", 91, -90.5, "0x12"]) assert.equal(buildGeo({ lat, lng: 0 }), "");
+  assert.equal(buildGeo({ lat: "0", lng: "180.1" }), "");
+});
+
+test("empty, legacy and malformed structured fields keep their safe fallbacks", () => {
+  for (const build of [buildWifi,buildGeo,buildSms,buildTel,buildEmail,buildVCard]) assert.equal(build(),"");
+  for (const kind of ["wifi","geo","sms","tel","email","vcard"]) assert.ok(parseStructured(kind,null));
+  assert.equal(detectType(null),"text");
+  assert.match(buildWifi({ssid:"lab",encryption:"other"}),/T:WPA/);
+  assert.match(buildVCard({lastName:null,email:"contact"}),/EMAIL:contact/);
+  assert.equal(parseWifi("WIFI:;T:unknown;Extra:foo;;").encryption,"WPA");
+  assert.equal(parseVCard("bad\nN:;\nFN:Name\nORG:\nADR:\nX:name").firstName,"Name");
+  assert.equal(parseEmail("mailto:%?x").to,"%");
+  for (const prefix of ["sms","SMSTO"]) assert.equal(parseSms(prefix+":123").message,"");
+  assert.equal(parseSms("sms:12?body=ok").message,"ok");
+  assert.equal(parseSms("sms:12?x=y").message,"");
+  assert.equal(ellipsize("a"),"a");
+  assert.deepEqual(cardLayout(140),cardLayout(140,0));
+  for (const url of ["mailto:a","https://---/"]) assert.match(downloadFilename(url),/code/);
+});

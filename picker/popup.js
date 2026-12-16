@@ -7,9 +7,9 @@
 import { initTheme } from "./theme.js";
 import { localize, t } from "./i18n.js";
 import { confirmDialog } from "./dialog.js";
-import { syncGet, syncSet, isSyncOn } from "./sync.js";
+import { syncGet, syncSet, syncUpdate, isSyncOn } from "./sync.js";
 import {
-  normalizeHex,
+  normalizeHex, mergeFavorites,
   hexToRgb,
   rgbToHex,
   rgbToHsl,
@@ -50,7 +50,6 @@ import {
 import { TAILWIND_COLORS } from "./palette.js";
 
 const MAX_RECENT = 12;
-const MAX_FAVS = 100;
 const CONTRAST_BG_DEFAULT = "#ffffff"; // contrast tool's default background
 const GRAD_END_DEFAULT = "#ffffff"; // gradient end color default
 const GRAD_ANGLE_DEFAULT = "90"; // gradient angle default
@@ -153,9 +152,10 @@ function flash(msg) {
   statusTimer = setTimeout(() => els.status.classList.add("hidden"), 1600);
 }
 
-async function copy(text) {
+async function copy(text, chip) {
   try {
     await navigator.clipboard.writeText(text);
+    if (chip) markCopied(chip);
     flash(t("copied"));
   } catch (e) {
     flash(t("errCopy", String(e?.message || e)));
@@ -228,8 +228,7 @@ function buildRows() {
     btn.setAttribute("aria-label", key === "tw" ? t("tailwindAria") : `${t("copy")} ${tag}`);
     btn.addEventListener("click", () => {
       if (!current) return;
-      copy(current[key]);
-      markCopied(btn);
+      copy(current[key], btn);
     });
 
     (visibleFormats[key] ? els.values : els.otherValues).appendChild(btn);
@@ -260,8 +259,7 @@ function buildDevRows() {
     btn.setAttribute("aria-label", `${t("copy")} ${tag}`);
     btn.addEventListener("click", () => {
       if (!current) return;
-      copy(current[key]);
-      markCopied(btn);
+      copy(current[key], btn);
     });
     els.devValues.appendChild(btn);
     devRowEls[key] = nameEl;
@@ -465,7 +463,7 @@ function renderGradStops() {
         del.type = "button";
         del.title = t("gradRemoveStop");
         del.setAttribute("aria-label", t("gradRemoveStop"));
-        del.className = "absolute -right-1 -top-1 hidden h-4 w-4 items-center justify-center rounded-full bg-slate-700 text-white shadow transition hover:bg-red-600 focus:flex focus:outline-none group-hover:flex";
+        del.className = "absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-slate-700 text-white shadow transition hover:bg-red-600 opacity-0 focus:opacity-100 group-hover:opacity-100";
         del.appendChild(svgEl(X_MINI));
         del.addEventListener("click", () => {
           gradStops.splice(i, 1);
@@ -525,6 +523,13 @@ function resetGradient() {
 // `adjusting` guards show() from rewriting the sliders mid-drag (HSL rounding
 // would make them jump); only external loads re-sync the slider positions.
 let adjusting = false;
+let adjustment = 0;
+function flushAdjust() {
+  if (!adjustment) return;
+  cancelAnimationFrame(adjustment);
+  adjustment = 0;
+  applyAdjust();
+}
 
 function syncAdjust(rgb) {
   const { h, s, l } = rgbToHsl(rgb);
@@ -599,9 +604,15 @@ function updateStar() {
   els.fav.setAttribute("aria-label", els.fav.title);
 }
 
-async function saveFavs() {
-  await syncSet({ favorites });
+async function saveFavs(reduce) {
+  const saved = await syncUpdate({ favorites: [] }, ({ favorites }) => ({ favorites: reduce(favorites) }));
+  favorites = saved.favorites;
+  if (!els.favList.contains(document.activeElement)) renderFavs();
+  updateStar();
 }
+
+const drafts = new Map();
+const favNotice = document.getElementById("favNotice");
 
 function renderFavs() {
   els.favWrap.classList.toggle("hidden", !favorites.length);
@@ -625,24 +636,47 @@ function renderFavs() {
 
       const name = document.createElement("input");
       name.type = "text";
-      name.value = f.name;
+      name.value = drafts.get(f.hex) ?? f.name;
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.textContent = "Retry";
+      retry.hidden = !drafts.has(f.hex);
+      retry.onclick = () => name.dispatchEvent(new Event("change"));
       name.placeholder = fmtHex(f.hex);
       name.className =
         "min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 py-0.5 text-xs text-slate-700 hover:border-slate-300 focus:border-blue-400 focus:bg-white focus:outline-none dark:text-slate-200 dark:hover:border-slate-600 dark:focus:bg-slate-900";
-      name.addEventListener("change", () => {
-        f.name = name.value;
-        saveFavs();
+      name.setAttribute("aria-label", fmtHex(f.hex));
+      name.addEventListener("change", async () => {
+        const value = name.value;
+        try {
+          await saveFavs(list => {
+            const saved = list.find(item => item.hex === f.hex);
+            if (!saved || saved.name !== f.name) throw Error("conflict");
+            return list.map(item => item.hex === f.hex ? { ...item, name: value } : item);
+          });
+          drafts.delete(f.hex);
+          retry.hidden = true;
+          name.removeAttribute("aria-invalid");
+          favNotice.textContent = "";
+          f.name = value;
+        } catch {
+          drafts.set(f.hex, value);
+          retry.hidden = false;
+          favNotice.textContent = "Name not saved. Check for changes or storage limits, then retry.";
+          name.value = value;
+          name.setAttribute("aria-invalid", "true");
+        }
       });
 
       const del = document.createElement("button");
       del.type = "button";
       del.title = t("favRemove");
-      del.setAttribute("aria-label", t("favRemove"));
+      del.setAttribute("aria-label", `${t("favRemove")} ${fmtHex(f.hex)}`);
       del.className = "shrink-0 rounded p-1 text-slate-400 transition hover:text-red-500 focus:outline-none";
       del.appendChild(svgEl(X_ICO));
       del.addEventListener("click", () => removeFav(f.hex));
 
-      row.append(sw, name, del);
+      row.append(sw, name, retry, del);
       return row;
     }),
   );
@@ -651,15 +685,14 @@ function renderFavs() {
 async function toggleFav() {
   if (!current) return;
   const hex = current._hex;
-  if (isFav(hex)) {
-    if (!(await confirmRemoveFav())) return;
-    favorites = favorites.filter((f) => f.hex !== hex);
-  } else {
-    favorites = [{ hex, name: current.tw || "" }, ...favorites].slice(0, MAX_FAVS);
+  if (isFav(hex)) return removeFav(hex);
+  const entry = { hex, name: current.tw || "" };
+  try {
+    await saveFavs(list => mergeFavorites(list, [entry]));
+  } catch (e) {
+    favNotice.textContent = e instanceof RangeError ? "100 favorites saved. Remove a color before adding another." : "Favorite not saved. Check storage and retry.";
+    updateStar();
   }
-  await saveFavs();
-  renderFavs();
-  updateStar();
 }
 
 const confirmRemoveFav = () =>
@@ -667,10 +700,17 @@ const confirmRemoveFav = () =>
 
 async function removeFav(hex) {
   if (!(await confirmRemoveFav())) return;
-  favorites = favorites.filter((f) => f.hex !== hex);
-  await saveFavs();
-  renderFavs();
-  updateStar();
+  const index = favorites.findIndex(item => item.hex === hex);
+  try {
+    await saveFavs(list => list.filter(f => f.hex !== hex));
+    drafts.delete(hex);
+    renderFavs();
+    const controls = els.favList.querySelectorAll("input");
+    (controls[Math.min(index, controls.length - 1)] || els.fav).focus();
+  } catch {
+    favNotice.textContent = "Could not remove favorite. Retry after checking storage.";
+    updateStar();
+  }
 }
 
 function exportFavs() {
@@ -686,20 +726,30 @@ function exportFavs() {
 
 async function importFavs(file) {
   try {
+    if (file.size > 1024 * 1024) throw RangeError("1 MiB");
     const data = JSON.parse(await file.text());
-    const clean = (Array.isArray(data) ? data : [])
-      .map((x) => ({ hex: normalizeHex(x?.hex), name: String(x?.name ?? "") }))
-      .filter((x) => x.hex);
-    const seen = new Set();
-    favorites = [...clean, ...favorites]
-      .filter((f) => (seen.has(f.hex) ? false : seen.add(f.hex)))
-      .slice(0, MAX_FAVS);
-    await saveFavs();
-    renderFavs();
-    updateStar();
-    flash(t("favImported", String(clean.length)));
+    // Deduplicate before comparing with capacity, including a file larger than 100.
+    const incoming = mergeFavorites([], data);
+    const additions = incoming.filter(item => !isFav(item.hex));
+    const duplicates = data.length - additions.length;
+    const excess = additions.length + favorites.length - 100;
+    if (excess > 0) {
+      favNotice.textContent = "Import exceeds 100 favorites by " + excess + ". No changes made.";
+      return;
+    }
+    if (duplicates && !await confirmDialog({ title: "Review favorites",
+      body: additions.length + " new colors. Skip " + duplicates + " duplicate entries and keep existing names?",
+      confirmLabel: "Import", cancelLabel: "Cancel" })) return;
+    let added = 0;
+    await saveFavs(list => {
+      const merged = mergeFavorites(list, data);
+      added = merged.length - list.length;
+      return merged;
+    });
+    favNotice.textContent = t("favImported", String(added));
   } catch (e) {
-    flash(t("errImport", String(e?.message || e)));
+    if (e instanceof RangeError && e.message === "100") favNotice.textContent = "More than 100 distinct colors. Reduce the file and retry.";
+    else flash(t("errImport", String(e?.message || e)));
   }
 }
 
@@ -724,7 +774,7 @@ function recentSwatch(hex) {
   del.title = t("recentRemove");
   del.setAttribute("aria-label", `${t("recentRemove")} ${fmtHex(hex)}`);
   del.className =
-    "absolute -right-1 -top-1 hidden h-4 w-4 items-center justify-center rounded-full bg-slate-700 text-white shadow transition hover:bg-red-600 focus:flex focus:outline-none group-hover:flex";
+    "absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-slate-700 text-white shadow transition hover:bg-red-600 opacity-0 focus:opacity-100 group-hover:opacity-100";
   del.innerHTML =
     '<svg class="h-2.5 w-2.5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>';
   del.addEventListener("click", (e) => {
@@ -776,17 +826,13 @@ async function removeRecent(hex) {
     cancelLabel: t("cancel"),
   });
   if (!ok) return;
-  const { recent = [] } = await syncGet({ recent: [] });
-  const next = recent.filter((c) => c !== hex);
-  await syncSet({ recent: next });
-  renderRecent(next);
+  const saved = await syncUpdate({ recent: [] }, ({ recent }) => ({ recent: recent.filter((c) => c !== hex) }));
+  renderRecent(saved.recent);
 }
 
 async function pushRecent(hex) {
-  const { recent = [] } = await syncGet({ recent: [] });
-  const next = [hex, ...recent.filter((c) => c !== hex)].slice(0, MAX_RECENT);
-  await syncSet({ recent: next });
-  renderRecent(next);
+  const saved = await syncUpdate({ recent: [] }, ({ recent }) => ({ recent: [hex, ...recent.filter((c) => c !== hex)].slice(0, MAX_RECENT) }));
+  renderRecent(saved.recent);
 }
 
 // Render a hex into the swatch, value rows, ramp, contrast, and star.
@@ -814,7 +860,11 @@ function show(hexInput) {
   updateContrast();
   updateStar();
   els.native.value = hex;
-  if (!adjusting) syncAdjust(current._rgb);
+  if (!adjusting) {
+    cancelAnimationFrame(adjustment);
+    adjustment = 0;
+    syncAdjust(current._rgb);
+  }
   renderExport();
   if (gradLinked) {
     gradStops[0] = hex;
@@ -826,16 +876,17 @@ function show(hexInput) {
 
 // --- tabs + page-color extraction ---
 
-let pageScanned = false;
+
 
 function switchTab(name) {
   for (const b of els.tabBtns) {
     const on = b.dataset.tab === name;
+    b.tabIndex = on ? 0 : -1;
     b.classList.toggle("is-active", on);
     b.setAttribute("aria-selected", String(on));
   }
   for (const [k, panel] of Object.entries(els.panels)) panel.classList.toggle("hidden", k !== name);
-  if (name === "page" && !pageScanned) scanPage();
+
 }
 
 function pageNote(msg) {
@@ -845,26 +896,48 @@ function pageNote(msg) {
 
 // Runs in the inspected page (no closures) — collect the most-used colors from
 // computed styles and return them as { hex, count }, most common first.
-function collectColors() {
+async function collectColors() {
+  const cache = new Map();
+  let ctx;
+  function resolve(c) {
+    if (!c || c === "none") return null;
+    const m = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/.exec(c);
+    let rgb;
+    if (m) {
+      if (Number(m[4]) < 0.5) return null;
+      rgb = m.slice(1, 4);
+    } else {
+      if (!CSS.supports("color", c)) return null;
+      ctx ||= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = c;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+      if (a < 128) return null;
+      rgb = [r, g, b];
+    }
+    return "#" + rgb.map(n => (+n).toString(16).padStart(2, "0")).join("");
+  }
   const counts = new Map();
   const add = (c) => {
-    const m = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/.exec(c || "");
-    if (!m || (m[4] !== undefined && parseFloat(m[4]) < 0.5)) return;
-    const hex = "#" + [m[1], m[2], m[3]].map((n) => (+n).toString(16).padStart(2, "0")).join("");
+    if (!cache.has(c)) cache.set(c, resolve(c));
+    const hex = cache.get(c);
+    if (!hex) return;
     counts.set(hex, (counts.get(hex) || 0) + 1);
   };
   const nodes = document.querySelectorAll("*");
   const cap = Math.min(nodes.length, 9000);
   for (let i = 0; i < cap; i++) {
+    if (i && i % 1500 === 0) await new Promise(r => setTimeout(r, 0));
     const s = getComputedStyle(nodes[i]);
+    if (s.display === "none" || s.visibility === "hidden" || s.opacity === "0") continue;
     add(s.color);
     add(s.backgroundColor);
-    add(s.borderTopColor);
-    add(s.borderRightColor);
-    add(s.borderBottomColor);
-    add(s.borderLeftColor);
-    add(s.fill);
-    add(s.stroke);
+    if (s.borderTopWidth !== "0px") add(s.borderTopColor);
+    if (s.borderRightWidth !== "0px") add(s.borderRightColor);
+    if (s.borderBottomWidth !== "0px") add(s.borderBottomColor);
+    if (s.borderLeftWidth !== "0px") add(s.borderLeftColor);
+    if (nodes[i] instanceof SVGElement) { add(s.fill); add(s.stroke); }
   }
   return [...counts.entries()]
     .sort((a, b) => b[1] - a[1])
@@ -892,7 +965,6 @@ function renderPageColors(colors) {
 }
 
 async function scanPage() {
-  pageScanned = true;
   els.pageMsg.classList.add("hidden");
   els.pageColors.replaceChildren();
   let tab;
@@ -919,7 +991,7 @@ async function scanPage() {
 async function record(hexInput) {
   const hex = normalizeHex(hexInput);
   if (!hex || !show(hex)) return;
-  await pushRecent(hex);
+  await pushRecent(hex).catch(() => {});
 }
 
 async function openEyeDropper() {
@@ -930,8 +1002,10 @@ async function pick() {
   if (!("EyeDropper" in window)) return;
   try {
     const { sRGBHex } = await openEyeDropper();
-    await record(sRGBHex);
-    if (copyOnPick && current) copy(current[copyOnPick]);
+    if (!show(sRGBHex)) return;
+    const picked = current;
+    if (copyOnPick && picked[copyOnPick]) copy(picked[copyOnPick]);
+    await pushRecent(picked._hex).catch(() => {});
   } catch (e) {
     if (e?.name === "AbortError") flash(t("pickCancelled"));
     else flash(t("errPick", String(e?.message || e)));
@@ -949,7 +1023,9 @@ async function pickInto(input) {
   }
 }
 
-async function loadState() {
+let version = 0;
+async function loadState(changes = null) {
+  const owner = ++version;
   const store = await syncGet({
     recent: [],
     favorites: [],
@@ -957,6 +1033,20 @@ async function loadState() {
     formats: DEFAULT_FORMATS,
     copyOnPick: "",
   });
+  if (owner !== version) return;
+  if (changes && current && !changes.syncEnabled) {
+    if (changes.recent) renderRecent(store.recent);
+    if (changes.favorites) {
+      favorites = store.favorites;
+      const active = document.activeElement;
+      if (els.favList.contains(active) && active.tagName === "INPUT") {
+        active.addEventListener("blur", () => setTimeout(renderFavs, 0), { once: true });
+      } else renderFavs();
+      updateStar();
+    }
+    copyOnPick = store.copyOnPick;
+    if (!changes.formats && !changes.hexUpper) return;
+  }
   hexUpper = store.hexUpper;
   visibleFormats = { ...DEFAULT_FORMATS, ...store.formats };
   copyOnPick = store.copyOnPick;
@@ -969,7 +1059,7 @@ async function loadState() {
   renderRecent(store.recent);
   // Always show a color so the Formats / Shades / Contrast sections are visible
   // on open: restore the last pick, else the first favorite, else the default.
-  show(store.recent[0] || favorites[0]?.hex || els.native.value);
+  show(current?._hex || store.recent[0] || favorites[0]?.hex || els.native.value);
 }
 
 function init() {
@@ -1006,15 +1096,17 @@ function init() {
   els.native.addEventListener("change", () => record(els.native.value));
 
   // fine-tune sliders nudge the current color live
-  for (const s of [els.adjH, els.adjS, els.adjL]) s.addEventListener("input", applyAdjust);
+  for (const s of [els.adjH, els.adjS, els.adjL]) s.addEventListener("input", () => {
+    adjustment ||= requestAnimationFrame(flushAdjust);
+  });
+  document.addEventListener("click", flushAdjust, true);
 
   // palette export
   els.exportSource.addEventListener("change", renderExport);
   els.exportFormat.addEventListener("change", renderExport);
   els.exportCopy.addEventListener("click", () => {
     if (!els.exportCopy._txt) return;
-    copy(els.exportCopy._txt);
-    markCopied(els.exportCopy);
+    copy(els.exportCopy._txt, els.exportCopy);
   });
 
   // gradient builder: stop colors live-update via renderGradStops; type/angle here
@@ -1023,8 +1115,7 @@ function init() {
   els.gradReset.addEventListener("click", resetGradient);
   els.gradCopy.addEventListener("click", () => {
     if (!els.gradCopy._css) return;
-    copy(els.gradCopy._css);
-    markCopied(els.gradCopy);
+    copy(els.gradCopy._css, els.gradCopy);
   });
 
   els.favExport.addEventListener("click", exportFavs);
@@ -1034,7 +1125,19 @@ function init() {
     els.favFile.value = "";
   });
 
-  for (const b of els.tabBtns) b.addEventListener("click", () => switchTab(b.dataset.tab));
+  const tabs = Array.from(els.tabBtns);
+  for (const [i, b] of tabs.entries()) {
+    b.tabIndex = b.getAttribute("aria-selected") === "true" ? 0 : -1;
+    b.addEventListener("click", () => switchTab(b.dataset.tab));
+    b.addEventListener("keydown", event => {
+      const index = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 }[event.key];
+      if (index === undefined) return;
+      event.preventDefault();
+      const next = tabs[(index + tabs.length) % tabs.length];
+      switchTab(next.dataset.tab);
+      next.focus();
+    });
+  }
   els.scanBtn.addEventListener("click", scanPage);
 
   document
@@ -1053,8 +1156,8 @@ function init() {
   });
 
   // Live-refresh when another signed-in device changes the synced data.
-  chrome.storage.onChanged.addListener(async (_changes, areaName) => {
-    if (areaName === "sync" && (await isSyncOn())) loadState();
+  chrome.storage.onChanged.addListener(async (changes, areaName) => {
+    if (changes.syncEnabled || areaName === (await isSyncOn() ? "sync" : "local")) await loadState(changes);
   });
 
   loadState();

@@ -155,9 +155,11 @@ export function buildTel({ number = "" } = {}) {
 
 // Geo coordinate: geo:lat,lng (both must parse as finite numbers).
 export function buildGeo({ lat = "", lng = "" } = {}) {
-  const a = parseFloat(lat);
-  const b = parseFloat(lng);
-  if (!Number.isFinite(a) || !Number.isFinite(b)) return "";
+  const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+  if (![lat, lng].every(value => decimal.test(String(value).trim()))) return "";
+  const a = Number(lat);
+  const b = Number(lng);
+  if (Math.abs(a) > 90 || Math.abs(b) > 180) return "";
   return `geo:${a},${b}`;
 }
 
@@ -347,4 +349,12 @@ export function downloadFilename(value, format = "png", when = new Date()) {
     `-${pad2(when.getHours())}${pad2(when.getMinutes())}${pad2(when.getSeconds())}`;
   const ext = format === "jpeg" ? "jpg" : format;
   return `qr-${slug}-${stamp}.${ext}`;
+}
+
+// Detect structured personal data and common credential-bearing text, including
+// pasted payloads that bypass the editor's structured fields.
+export function sensitivePayload(content) {
+  const text = content.trim();
+  return detectType(text) !== "text" ||
+    /^(?:otpauth|otpauth-migration|openpgp4fpr):|(?:pass(?:word)?|token|secret|api[_-]?key)\s*[:=]|^https?:\/\/(?:[^/]*@|.*[?#])/i.test(text);
 }

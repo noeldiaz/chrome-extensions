@@ -1,11 +1,18 @@
 import { baseDomain, hostFromUrl, normalizeRule, ruleMatches, addDomain, removeDomain, effectiveAllowed } from "./lib.js";
 import { localize, t } from "./i18n.js";
-import { syncGet, syncSet, isSyncOn } from "./sync.js";
+import { syncGet, editAllowed, isSyncOn } from "./sync.js";
 import { confirmDialog } from "./dialog.js";
 import { pinPad } from "./pinpad.js";
 import { hashPin } from "./pin.js";
-import { logEvent } from "./audit.js";
+import { storageLock } from "./sync-core.js";
+import { logEvent, stopped } from "./audit.js";
 
+const scopeEl = document.getElementById("scope");
+const retryStart = document.getElementById("retryStart");
+const warning = document.getElementById("ruleWarning");
+let temporary = null;
+document.getElementById("retryRules").onclick = () => chrome.storage.local.set({retryRules: Date.now()});
+scopeEl.onchange = () => { temporary = null; render(); };
 const HOST_PERMS = { origins: ["http://*/*", "https://*/*"] };
 
 const themeToggleEl = document.getElementById("theme-toggle");
@@ -144,8 +151,9 @@ function renderControl(blocking, allowed) {
   settingsBtnEl.disabled = blocking;
 
   const allowed_ = currentUrl ? allowed.some((r) => ruleMatches(currentUrl, r)) : false;
-  thisSiteEl.textContent = currentBase || t("noSiteHere");
-  allowThisEl.disabled = !currentBase || allowed_;
+  scopeEl.disabled = managed.lockAllowlist || !currentBase || allowed_;
+  thisSiteEl.textContent = currentBase ? (scopeEl.value === "domain" ? currentBase : hostFromUrl(currentUrl)) : t("noSiteHere");
+  allowThisEl.disabled = managed.lockAllowlist || !currentBase || allowed_;
   const allowLabel = allowed_ ? t("alreadyAllowed") : t("allowThisSite");
   allowThisEl.title = allowLabel;
   allowThisEl.setAttribute("aria-label", allowLabel);
@@ -189,8 +197,8 @@ function buildRow(domain, { removable = true, managed: isManaged = false } = {})
 }
 
 async function render() {
-  const [{ blocking: blockingLocal = false, blockUntil = 0 }, userAllowed] = await Promise.all([
-    chrome.storage.local.get({ blocking: false, blockUntil: 0 }),
+  const [{ blocking: blockingLocal = false, blockUntil = 0, enforcementFailed }, userAllowed] = await Promise.all([
+    chrome.storage.local.get({ blocking: false, blockUntil: 0, enforcementFailed: false }),
     getAllowed(),
   ]);
   const blocking = blockingLocal || !!managed.forceBlocking;
@@ -198,6 +206,7 @@ async function render() {
   const managedSet = new Set(managedSites);
   const allowed = effectiveAllowed(managedSites, userAllowed, managed.lockAllowlist);
 
+  warning.hidden = !enforcementFailed;
   renderControl(blocking, allowed);
   manageCountdown(blocking, blockUntil);
 
@@ -243,17 +252,31 @@ async function startBlocking() {
     backspaceLabel: t("pinBackspace"),
     statusLabel: (n, total) => t("pinProgress", [String(n), String(total)]),
   });
-  if (!pin) return; // cancelled — leave blocking off
-  const allowed = await getAllowed();
-  const next = currentBase ? addDomain(allowed, currentBase) : allowed;
-  if (next !== allowed) await syncSet({ allowed: next });
+  if (!pin) {
+    statusEl.textContent = "Setup cancelled. You can remove site access in browser extension settings.";
+    return;
+  }
+  // Only the explicit add button can grant a current-site exception.
   const minutes = parseInt(durationEl.value, 10) || 0;
-  // Store the PIN's length so the stop prompt expects the right number of digits.
-  await chrome.storage.local.set({ blocking: true, pinHash: await hashPin(pin), pinDigits: pin.length });
-  // Timed session → store an end time (background sets the alarm); "until I stop"
-  // → clear any leftover end time from a previous session.
-  if (minutes > 0) await chrome.storage.local.set({ blockUntil: Date.now() + minutes * 60000 });
-  else await chrome.storage.local.remove("blockUntil");
+  const pinHash = await hashPin(pin);
+  const started = await storageLock(async () => {
+    if ((await chrome.storage.local.get({ blocking: false })).blocking) return false;
+    const blockUntil = minutes > 0 ? Date.now() + minutes * 60000 : 0;
+    if (blockUntil) {
+      await chrome.alarms.create("blockExpiry", { when: blockUntil });
+      if (!await chrome.alarms.get("blockExpiry")) return false;
+    }
+    await chrome.storage.local.set({
+      blocking: true, sessionRule: managed.lockAllowlist ? null : temporary, pinHash, pinDigits: pin.length, blockUntil, sessionId: crypto.randomUUID(),
+    });
+    return true;
+  });
+  if (!started) {
+    await render();
+    if (!blockingNow) activationError();
+    return;
+  }
+  temporary = null;
   await logEvent("start", minutes > 0 ? String(minutes) : ""); // audit trail
   await render();
 }
@@ -264,11 +287,11 @@ async function stopBlocking() {
   // locked the extension with a PIN you don't know. The keypad accepts either
   // length — verify runs as soon as enough digits are in.
   const {
-    pinHash = null,
+    sessionId = null, pinHash = null,
     pinDigits = 4,
     masterPinHash = null,
     masterPinDigits = 4,
-  } = await chrome.storage.local.get({ pinHash: null, pinDigits: 4, masterPinHash: null, masterPinDigits: 4 });
+  } = await chrome.storage.local.get({ sessionId: null, pinHash: null, pinDigits: 4, masterPinHash: null, masterPinDigits: 4 });
   let usedMaster = false; // for the audit trail: which PIN unlocked the session
   if (pinHash) {
     const lengths = [pinDigits, ...(masterPinHash ? [masterPinDigits] : [])];
@@ -294,24 +317,46 @@ async function stopBlocking() {
     });
     if (!pin) return; // cancelled or never verified — stay blocked
   }
-  await chrome.storage.local.set({ blocking: false });
-  await chrome.storage.local.remove(["pinHash", "pinDigits", "blockUntil"]);
+  const ended = await storageLock(async () => {
+    const live = await chrome.storage.local.get({ sessionId: null, pinHash: null, blocking: false });
+    if (!live.blocking || sessionId !== live.sessionId || pinHash !== live.pinHash) return false;
+    await chrome.storage.local.set(stopped);
+    return true;
+  });
+  if (!ended) return render();
   await logEvent("stop", usedMaster ? "master" : ""); // audit trail
   statusEl.textContent = "";
   await render();
 }
 
+function activationError() {
+  statusEl.textContent = "Blocking could not be confirmed. Check permissions and retry.";
+  retryStart.hidden = false;
+}
+retryStart.onclick = toggleBlocking;
+
 function toggleBlocking() {
+  retryStart.hidden = true;
   if (managed.forceBlocking) return; // locked on by the administrator
   // Branch on the last-rendered state (no await first) so that, when starting,
   // chrome.permissions.request is the first await under the user gesture.
-  return blockingNow ? stopBlocking() : startBlocking();
+  return blockingNow ? stopBlocking() : startBlocking().catch(activationError);
+}
+
+function addCurrent() {
+  const rule = "=" + hostFromUrl(currentUrl);
+  if (scopeEl.value === "session") {
+    temporary = rule;
+    statusEl.textContent = "This host will be allowed for the next session started here.";
+    return;
+  }
+  return editAllowed((allowed, sites) => [...allowed, ...sites].some(rule => ruleMatches(currentUrl, rule))
+    ? null : addDomain(allowed, scopeEl.value === "domain" ? currentBase : rule));
 }
 
 async function allowThisSite() {
-  if (blockingNow || !currentBase) return;
-  const allowed = await getAllowed();
-  await syncSet({ allowed: addDomain(allowed, currentBase) });
+  if (blockingNow || !currentBase || managed.lockAllowlist) return;
+  await addCurrent();
   await render();
 }
 
@@ -324,8 +369,7 @@ async function addManual(e) {
     return;
   }
   statusEl.textContent = "";
-  const allowed = await getAllowed();
-  await syncSet({ allowed: addDomain(allowed, domain) });
+  if (!await editAllowed(allowed => addDomain(allowed, domain))) return;
   addInputEl.value = "";
   await render();
 }
@@ -339,8 +383,7 @@ async function removeOne(domain) {
     cancelLabel: t("cancel"),
   });
   if (!ok) return;
-  const allowed = await getAllowed();
-  await syncSet({ allowed: removeDomain(allowed, domain) });
+  if (!await editAllowed(allowed => removeDomain(allowed, domain))) return;
   await render();
 }
 
@@ -355,7 +398,7 @@ async function clearAll() {
     cancelLabel: t("cancel"),
   });
   if (!ok) return;
-  await syncSet({ allowed: [] });
+  if (!await editAllowed(current => JSON.stringify(current) === JSON.stringify(allowed) ? [] : null)) return;
   await render();
 }
 
@@ -395,7 +438,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
     return;
   }
   if (
-    (area === "local" && (changes.blocking || changes.blockUntil || changes.allowed)) ||
+    (area === "local" && (changes.blocking || changes.blockUntil || changes.enforcementFailed || changes.allowed)) ||
     (area === "sync" && changes.allowed && (await isSyncOn()))
   ) {
     await render();

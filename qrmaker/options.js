@@ -1,11 +1,15 @@
+import { chooseSettings } from "./sync-core.js";
 import { initTheme } from "./theme.js";
 import { localize, t } from "./i18n.js";
 import { isSyncOn, setSyncEnabled } from "./sync.js";
-import { downloadBackup, parseBackup, restoreBackup } from "./backup.js";
+import { downloadBackup, reviewRestore, readBackup, restoreBackup, recoverBackup } from "./backup.js";
 import { confirmDialog } from "./dialog.js";
 import * as idb from "./idb.js"; // backup adapter: saved logos + created-codes history
 
 const $ = (id) => document.getElementById(id);
+// Keep settings reachable if recovery fails. A pending journal still blocks export.
+await recoverBackup(idb).catch(() => {});
+
 const APP = "qrmaker";
 
 // QRmaker options page. Shares the theme + localization wiring used by the rest
@@ -21,12 +25,12 @@ initTheme({ toggle: $("theme-toggle"), moon: $("moon-icon"), sun: $("sun-icon") 
 $("syncToggle").addEventListener("change", async (e) => {
   const on = e.target.checked;
   try {
-    await setSyncEnabled(on);
+    if (await setSyncEnabled(on, chooseSettings) === false) { e.target.checked = !on; return; }
     location.reload();
   } catch (err) {
     e.target.checked = !on; // revert (e.g. over the sync quota)
-    // eslint-disable-next-line no-console -- no on-page status element here yet
-    console.error(t("optSyncErr", String(err?.message || err)));
+
+    alert(t("optSyncErr", String(err?.message || err)));
   }
 });
 
@@ -56,7 +60,8 @@ function backupFlash(msg, ok = true) {
 
 $("exportBtn").addEventListener("click", async () => {
   try {
-    await downloadBackup(APP, idb);
+    await downloadBackup(APP, idb, document.getElementById("includePrivate").checked);
+    document.getElementById("includePrivate").checked = false;
     backupFlash(t("backupExported"));
   } catch (err) {
     backupFlash(t("backupErr", String(err?.message || err)), false);
@@ -69,16 +74,17 @@ $("importFile").addEventListener("change", async () => {
   const file = input.files?.[0];
   input.value = ""; // let the same file be re-picked later
   if (!file) return;
-  let data;
+  let data, preview;
   try {
-    data = parseBackup(await file.text(), APP); // err.message is an i18n key
+    data = await readBackup(file, APP); // err.message is an i18n key
+    preview = await reviewRestore(data);
   } catch (err) {
-    backupFlash(t(err.message), false);
+    backupFlash(t(err.message) || "Could not review this backup. Check storage and retry.", false);
     return;
   }
   const ok = await confirmDialog({
     title: t("importTitle"),
-    body: t("importBody"),
+    body: preview,
     confirmLabel: t("importConfirm"),
     cancelLabel: t("cancel"),
   });

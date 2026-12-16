@@ -530,8 +530,10 @@ export class Annotator {
 
   cancelText() {
     if (!this.textarea) return;
-    this.textarea.remove();
+    // Removing the focused editor may synchronously dispatch blur.
+    const ta = this.textarea;
     this.textarea = null;
+    ta.remove();
   }
 
   // --- numbered comment pins ---
@@ -619,11 +621,10 @@ export class Annotator {
   }
 
   hidePinCard() {
-    if (this.pinCard) {
-      this.pinCard.remove();
-      this.pinCard = null;
-    }
+    const card = this.pinCard;
+    this.pinCard = null;
     this.editingPin = null;
+    card?.remove();
   }
 
   // Floating comment card next to a pin. edit=false → read-only (hover preview);
@@ -738,9 +739,7 @@ export class Annotator {
 
   commitPinCard(pin, value, original) {
     if (!this.pinCard) return; // already closed (Esc or delete)
-    this.pinCard.remove();
-    this.pinCard = null;
-    this.editingPin = null;
+    this.hidePinCard();
     const v = value.trim();
     if (v === original.trim()) return; // unchanged — don't push a history entry
     pin.setAttr("comment", v);

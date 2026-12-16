@@ -5,8 +5,8 @@
   "description": "__MSG_appDesc__",
   "default_locale": "en",
   "minimum_chrome_version": "116",
-  "permissions": ["activeTab", "scripting", "storage", "downloads", "offscreen", "clipboardWrite"],
-  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "permissions": ["activeTab", "alarms", "scripting", "storage", "downloads", "offscreen", "clipboardWrite"],
+  "optional_host_permissions": ["https://*/*"],
   "background": {
     "service_worker": "background.js",
     "type": "module"

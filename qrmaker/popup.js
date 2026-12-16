@@ -1,6 +1,6 @@
-import { downloadFilename, clamp, degToRad } from "./lib.js";
-import { getLogos, addHistory } from "./idb.js";
-import { syncGet, isSyncOn } from "./sync.js";
+import { sensitivePayload, downloadFilename, clamp, degToRad } from "./lib.js";
+import { resolveLogo, addHistory } from "./idb.js";
+import { syncGet, isSyncOn, editCode } from "./sync.js";
 import { initTheme } from "./theme.js";
 import { localize, t } from "./i18n.js";
 
@@ -69,7 +69,7 @@ function flash(message, ok = true) {
 // --- QR options + rendering ---
 
 function dataFor() {
-  return contentEl.value.trim();
+  return contentEl.value.trim() ? contentEl.value : "";
 }
 
 // Grow the content field to fit its text, up to CONTENT_MAX_LINES; beyond that
@@ -135,7 +135,9 @@ function seedFromBase() {
 }
 
 // Adopt the user's default preset (if any) as the styling base.
+let version = 0;
 async function loadDefaultPreset() {
+  const owner = ++version;
   try {
     const { presets, defaultPresetId } = await syncGet({
       presets: [],
@@ -145,13 +147,16 @@ async function loadDefaultPreset() {
       defaultPresetId != null && Array.isArray(presets)
         ? presets.find((p) => p.id === defaultPresetId)
         : null;
-    if (def?.config) base = { ...BASE_DEFAULT, ...def.config };
-    if (base.logoId != null) {
-      const found = (await getLogos()).find((l) => l.id === base.logoId);
-      baseLogo = found ? found.dataUrl : null;
-    }
+    const next = { ...BASE_DEFAULT, ...def?.config };
+    const found = await resolveLogo(next, !await isSyncOn());
+    if (owner !== version) return;
+    document.getElementById("logoWarning").hidden = next.logoId == null || !!found;
+    base = { ...next, logoId: found?.id ?? null };
+    baseLogo = found?.dataUrl ?? null;
   } catch {
-    /* fall back to BASE_DEFAULT */
+    if (owner !== version) return;
+    base = { ...BASE_DEFAULT };
+    baseLogo = null;
   }
   seedFromBase();
 }
@@ -244,7 +249,7 @@ document.addEventListener("keydown", (e) => {
 async function rawData(format) {
   const data = dataFor();
   const exporter = new QRCodeStyling(qrOptions(data, base.size || DEFAULT_EXPORT));
-  return { blob: await exporter.getRawData(format), data };
+  return { config: historyConfig(), blob: await exporter.getRawData(format), data };
 }
 
 // The styling base plus the popup's editable colours — the same shape the
@@ -259,11 +264,11 @@ function historyConfig() {
 }
 
 // Log a created code (best-effort; never block the download/copy).
-async function recordHistory() {
-  const content = dataFor();
+async function recordHistory(content, config) {
   if (!content) return;
+  if (sensitivePayload(content)) return flash("Sensitive code left out of history. Use Save in the editor to keep it.");
   try {
-    await addHistory({ content, source: currentUrl || null, config: historyConfig() });
+    await addHistory({ content, source: content === currentUrl ? currentUrl : null, config });
   } catch {
     /* history is non-critical */
   }
@@ -273,14 +278,14 @@ async function download(format) {
   if (!qr) return;
   setMenuOpen(false);
   try {
-    const { blob, data } = await rawData(format);
+    const { blob, data, config } = await rawData(format);
     const objectUrl = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = objectUrl;
     a.download = downloadFilename(data, format);
     a.click();
     setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
-    recordHistory();
+    await recordHistory(data, config);
   } catch (e) {
     flash(t("errDownload", [e?.message || String(e)]), false);
   }
@@ -289,10 +294,10 @@ async function download(format) {
 async function copyImage() {
   if (!qr) return;
   try {
-    const { blob } = await rawData("png"); // clipboard images are PNG
+    const { blob, data, config } = await rawData("png"); // clipboard images are PNG
     await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
     flash(t("copiedToClipboard"));
-    recordHistory();
+    await recordHistory(data, config);
   } catch (e) {
     flash(t("errCopy", [e?.message || String(e)]), false);
   }
@@ -300,7 +305,7 @@ async function copyImage() {
 
 // Reset returns colours to the styling base and the content to the tab URL.
 function reset() {
-  contentEl.value = currentUrl;
+  contentEl.value = /^https?:\/\//i.test(currentUrl) ? currentUrl : "";
   autoGrow();
   seedFromBase();
   updatePreview();
@@ -314,9 +319,7 @@ for (const item of downloadMenuEl.querySelectorAll("[data-format]")) {
 copyEl.addEventListener("click", copyImage);
 advancedEl.addEventListener("click", () => {
   const data = dataFor();
-  const suffix = data ? "?data=" + encodeURIComponent(data) : "";
-  chrome.tabs.create({ url: chrome.runtime.getURL("editor.html") + suffix }).catch(() => {});
-  window.close();
+  editCode({ data, config: historyConfig() }).catch(e => flash(t("errLoadCode", [e.message]), false));
 });
 scanEl.addEventListener("click", () => {
   chrome.windows
@@ -371,8 +374,9 @@ async function main() {
 }
 
 // Live-refresh when another signed-in device changes the synced presets.
-chrome.storage.onChanged.addListener(async (_changes, areaName) => {
-  if (areaName === "sync" && (await isSyncOn())) {
+chrome.storage.onChanged.addListener(async (changes, areaName) => {
+  if (changes.syncEnabled || ((changes.defaultPresetId || changes.presets || changes.logoRevision) &&
+      (changes.logoRevision || areaName === (await isSyncOn() ? "sync" : "local")))) {
     await loadDefaultPreset(); // re-seed the styling base from the (possibly new) default
     updatePreview();
   }

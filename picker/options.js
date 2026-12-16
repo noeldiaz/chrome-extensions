@@ -1,14 +1,18 @@
+import { chooseSettings } from "./sync-core.js";
 // Picker settings page. Persists preferences in chrome.storage.local; the popup
 // reads them on open. Shares the theme + localization wiring (workspace pattern).
 import { initTheme } from "./theme.js";
 import { localize, t } from "./i18n.js";
 import { confirmDialog } from "./dialog.js";
 import { FORMATS, DEFAULT_FORMATS } from "./lib.js";
-import { syncGet, syncSet, isSyncOn, setSyncEnabled } from "./sync.js";
+import { syncGet, syncSet, syncUpdate, isSyncOn, setSyncEnabled } from "./sync.js";
 import { TAILWIND_VERSION, TAILWIND_COLORS } from "./palette.js";
-import { downloadBackup, parseBackup, restoreBackup } from "./backup.js";
+import { downloadBackup, reviewRestore, readBackup, restoreBackup, recoverBackup } from "./backup.js";
 
 const $ = (id) => document.getElementById(id);
+// Keep settings reachable if recovery fails. A pending journal still blocks export.
+await recoverBackup().catch(() => {});
+
 const APP = "picker";
 
 let statusTimer = null;
@@ -22,8 +26,8 @@ async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
     flash(t("copied"));
-  } catch {
-    /* ignore */
+  } catch (e) {
+    flash(t("errCopy", String(e?.message || e)));
   }
 }
 
@@ -66,8 +70,7 @@ async function removeRecentColor(hex) {
     cancelLabel: t("cancel"),
   });
   if (!ok) return;
-  const { recent = [] } = await syncGet({ recent: [] });
-  await syncSet({ recent: recent.filter((c) => c !== hex) });
+  await syncUpdate({ recent: [] }, ({ recent }) => ({ recent: recent.filter(c => c !== hex) }));
   renderRecentList();
 }
 
@@ -95,7 +98,8 @@ async function buildFormatToggles() {
       cb.className = "h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 dark:border-slate-600 dark:bg-slate-900";
       cb.addEventListener("change", async () => {
         visible[key] = cb.checked;
-        await syncSet({ formats: visible });
+        const selected = cb.checked;
+        await syncUpdate({ formats: DEFAULT_FORMATS }, ({ formats }) => ({ formats: { ...formats, [key]: selected } }));
       });
       const span = document.createElement("span");
       span.textContent = label;
@@ -135,7 +139,7 @@ async function init() {
   $("syncToggle").addEventListener("change", async (e) => {
     const on = e.target.checked;
     try {
-      await setSyncEnabled(on);
+      if (await setSyncEnabled(on, chooseSettings) === false) { e.target.checked = !on; return; }
       location.reload();
     } catch (err) {
       e.target.checked = !on; // revert (e.g. over the sync quota)
@@ -230,16 +234,17 @@ $("importFile").addEventListener("change", async () => {
   const file = input.files?.[0];
   input.value = ""; // let the same file be re-picked later
   if (!file) return;
-  let data;
+  let data, preview;
   try {
-    data = parseBackup(await file.text(), APP); // err.message is an i18n key
+    data = await readBackup(file, APP); // err.message is an i18n key
+    preview = await reviewRestore(data);
   } catch (err) {
-    backupFlash(t(err.message), false);
+    backupFlash(t(err.message) || "Could not review this backup. Check storage and retry.", false);
     return;
   }
   const ok = await confirmDialog({
     title: t("importTitle"),
-    body: t("importBody"),
+    body: preview,
     confirmLabel: t("importConfirm"),
     cancelLabel: t("cancel"),
   });

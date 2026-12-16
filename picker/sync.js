@@ -4,4 +4,4 @@
 import { createSync } from "./sync-core.js";
 
 export const SYNC_KEYS = ["recent", "favorites", "hexUpper", "formats", "copyOnPick"];
-export const { isSyncOn, syncGet, syncSet, syncRemove, setSyncEnabled } = createSync(SYNC_KEYS);
+export const { isSyncOn, syncGet, syncSet, syncUpdate, syncRemove, setSyncEnabled } = createSync(SYNC_KEYS);

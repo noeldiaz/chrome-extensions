@@ -88,3 +88,24 @@ stop a student who:
 For high-stakes exams, pair this with proctoring and/or a dedicated lockdown
 environment (ChromeOS kiosk / managed guest session, or a lockdown browser such as
 Safe Exam Browser). No browser extension can be a substitute for those.
+
+### Replacing a policy and handling activity data
+
+Treat a generated registry file as a merge. Replacing a three-site list with
+one entry can leave two old numbered values in **both** URLAllowlist and
+the extension’s allowedSites. Compare effective policy with the JSON export,
+including the separate URLBlocklist prerequisite and the new-tab exception.
+Use a managed list replacement in an isolated Windows profile first. Snapshot
+both lists and policy ownership before rollout. Reload policy, inspect both
+effective lists and confirm the removed test hosts are no longer allowed.
+Restore the snapshot and verify unrelated settings before widening rollout.
+Do not automatically delete shared policy keys. The local merge fixture in
+test/state.test.js does not certify Windows or any MDM product.
+
+The device stores up to 200 recent blocked host records and 500 session
+events. Repeated adjacent hosts within two seconds are suppressed. Clearing
+the logs is ordered with writes. Later events start a new history. These
+records can be incomplete if storage fails. They are excluded from ordinary
+sync. Treat CSV and full backups as sensitive. Backups can carry host and
+session history and master PIN verification material. Restrict access and
+retention pending review of the export defaults and user disclosure.

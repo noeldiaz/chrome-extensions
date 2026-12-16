@@ -1,3 +1,4 @@
+import { consume, editCode } from "./sync.js";
 import { isShareableUrl, originPattern, detectType } from "./lib.js";
 import { initTheme } from "./theme.js";
 import { iconOpenExternal, iconCopy, iconEdit } from "./icons.js";
@@ -12,15 +13,6 @@ const TYPE_LABELS = {
   tel: t("typeTel"),
   geo: t("typeGeo"),
 };
-
-// Open the editor for a decoded payload, parsing a structured one back into its
-// form (via ?type=) so it round-trips instead of landing as raw text.
-function editUrl(text) {
-  const kind = detectType(text);
-  let url = chrome.runtime.getURL("editor.html") + "?data=" + encodeURIComponent(text);
-  if (kind !== "text") url += "&type=" + kind;
-  return url;
-}
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -100,66 +92,82 @@ function showResult(text) {
   setStatus("");
 }
 
-// Fetch the bytes (so a cross-origin canvas isn't tainted) and decode.
-async function fetchAndDecode(src) {
-  setStatus(t("scanning"));
+let generation = 0;
+let previewUrl;
+function beginScan() {
+  stopCamera();
+  decodedText = "";
+  els.content.value = "";
+  els.result.hidden = els.goto.hidden = els.edit.hidden = true;
+  els.grant.hidden = els.pageList.hidden = els.thumbWrap.hidden = true;
+  pendingSrc = null;
+  els.thumb.removeAttribute("src");
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null;
+  return ++generation;
+}
+
+async function readImage(file, owner) {
+  if (owner !== generation) return;
+  const bitmap = await createImageBitmap(file);
   try {
-    const resp = await fetch(src);
-    if (!resp.ok) throw new Error("HTTP " + resp.status);
-    const bitmap = await createImageBitmap(await resp.blob());
-    showResult(decode(bitmap));
-  } catch (e) {
-    setStatus(t("errReadImage", [e?.message || String(e)]), false);
+    if (owner !== generation) return;
+    const result = decode(bitmap);
+    previewUrl = URL.createObjectURL(file);
+    els.thumb.src = previewUrl;
+    els.thumbWrap.hidden = false;
+    showResult(result);
+  } finally {
+    bitmap.close();
   }
 }
 
-// Decode a right-clicked image URL passed in via ?src=.
+async function fetchAndDecode(src, owner) {
+  setStatus(t("scanning"));
+  try {
+    const resp = await fetch(src, { credentials: "omit", redirect: "error" });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    await readImage(await resp.blob(), owner);
+  } catch (e) {
+    if (owner === generation) setStatus(t("errReadImage", [e?.message || String(e)]), false);
+  }
+}
+
 async function scanSrc(src) {
-  els.thumb.src = src;
-  els.thumbWrap.hidden = false;
+  const owner = beginScan();
   const pattern = originPattern(src);
-  if (!pattern) {
-    // data:/blob:/extension URL — no host permission needed
-    await fetchAndDecode(src);
-    return;
+  if (!pattern && !/^(data:image\/|blob:|chrome-extension:|moz-extension:)/i.test(src)) {
+    return setStatus(t("accessDenied"), false);
   }
-  const granted = await chrome.permissions.contains({ origins: [pattern] });
-  if (granted) {
-    await fetchAndDecode(src);
-  } else {
-    pendingSrc = src;
-    els.grant.hidden = false;
-    setStatus(t("crossOriginNotice"));
-  }
+  const granted = !pattern || await chrome.permissions.contains({ origins: [pattern] }).catch(() => false);
+  if (owner !== generation) return;
+  if (granted) return fetchAndDecode(src, owner);
+  pendingSrc = src;
+  els.grant.hidden = false;
+  setStatus(t("crossOriginNotice"));
 }
 
 els.grant.addEventListener("click", async () => {
   if (!pendingSrc) return;
-  const pattern = originPattern(pendingSrc);
-  const granted = await chrome.permissions.request({ origins: [pattern] });
+  const src = pendingSrc;
+  const owner = generation;
+  pendingSrc = null;
+  const granted = await chrome.permissions.request({ origins: [originPattern(src)] }).catch(() => false);
+  if (owner !== generation) return;
   if (!granted) {
-    setStatus(t("accessDenied"), false);
-    return;
+    pendingSrc = src;
+    return setStatus(t("accessDenied"), false);
   }
   els.grant.hidden = true;
-  await fetchAndDecode(pendingSrc);
-  pendingSrc = null;
+  await fetchAndDecode(src, owner);
 });
 
-// --- scan from a local file ---
-
-// Decode a local image File (from the file picker, a drop, or a paste).
 async function decodeFile(file) {
-  els.grant.hidden = true;
-  pendingSrc = null;
-  els.pageList.hidden = true;
+  const owner = beginScan();
   try {
-    const bitmap = await createImageBitmap(file);
-    els.thumb.src = URL.createObjectURL(file);
-    els.thumbWrap.hidden = false;
-    showResult(decode(bitmap));
+    await readImage(file, owner);
   } catch (e) {
-    setStatus(t("errReadFile", [e?.message || String(e)]), false);
+    if (owner === generation) setStatus(t("errReadFile", [e?.message || String(e)]), false);
   }
 }
 
@@ -260,17 +268,24 @@ function scanLoop() {
 }
 
 async function startCamera() {
+  const owner = beginScan();
   els.grant.hidden = true;
   els.result.hidden = true;
   els.thumbWrap.hidden = true;
   pendingSrc = null;
   setStatus(t("cameraStarting"));
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
+    const granted = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: "environment" },
       audio: false,
     });
+    if (owner !== generation) {
+      for (const track of granted.getTracks()) track.stop();
+      return;
+    }
+    stream = granted;
   } catch (e) {
+    if (owner !== generation) return;
     const msg =
       e?.name === "NotAllowedError" || e?.name === "SecurityError"
         ? t("cameraDenied")
@@ -288,12 +303,17 @@ async function startCamera() {
   try {
     await els.video.play();
   } catch {
-    /* the autoplay attribute handles playback */
+    if (owner === generation) {
+      stopCamera();
+      setStatus(t("cameraError", [t("cameraDenied")]), false);
+    }
+    return;
   }
-  rafId = requestAnimationFrame(scanLoop);
+  if (owner === generation) rafId = requestAnimationFrame(scanLoop);
 }
 
 function stopCamera() {
+  ++generation;
   if (rafId != null) {
     cancelAnimationFrame(rafId);
     rafId = null;
@@ -313,7 +333,7 @@ els.cameraStop.addEventListener("click", () => {
   stopCamera();
   setStatus("");
 });
-window.addEventListener("pagehide", stopCamera); // release the camera on close
+window.addEventListener("pagehide", beginScan); // release the camera on close
 
 // --- result actions ---
 
@@ -332,7 +352,7 @@ els.copy.addEventListener("click", async () => {
   }
 });
 els.edit.addEventListener("click", () => {
-  if (decodedText) chrome.tabs.create({ url: editUrl(decodedText) }).catch(() => {});
+  if (decodedText) editCode({ data: decodedText, type: detectType(decodedText) }).catch(() => {});
 });
 els.winClose.addEventListener("click", () => window.close());
 
@@ -413,7 +433,7 @@ function pageRow(text) {
   // (structured payloads reopen in their own form via editUrl's ?type=).
   actions.appendChild(
     rowButton(t("edit"), iconEdit, "qr-btn-neutral", () =>
-      chrome.tabs.create({ url: editUrl(text) }).catch(() => {}),
+      editCode({ data: text, type: detectType(text) }).catch(() => {}),
     ),
   );
 
@@ -440,13 +460,19 @@ function renderPageResults({ results, tainted }) {
   setStatus(`Found ${results.length} QR code${results.length === 1 ? "" : "s"}.${skipped}`);
 }
 
-async function showPageScan() {
+async function showPageScan(params) {
   els.pick.hidden = true; // the single-image controls don't apply to a page scan
   els.camera.hidden = true;
   els.dropHint.hidden = true;
-  const { pageScan } = await chrome.storage.session.get({ pageScan: null });
-  await chrome.storage.session.remove("pageScan");
-  const data = pageScan || { results: [], tainted: 0 };
+  let data;
+  if (params.has("ref")) data = await consume(params.get("ref"), "page");
+  else if (!params.has("failed")) {
+    ({ pageScan: data } = await chrome.storage.session.get("pageScan"));
+    await chrome.storage.session.remove("pageScan");
+  }
+  if (!data) return setStatus(params.has("failed")
+    ? "Scan could not be transferred. Check access and scan again."
+    : "Scan result expired or already opened. Scan again.", false);
   if (data.error) {
     setStatus(t("errScanPage", [data.error]), false);
     return;
@@ -483,13 +509,14 @@ function fitWindow() {
   });
 }
 
-function init() {
+async function init() {
   const params = new URLSearchParams(location.search);
   if (params.get("mode") === "page") {
-    showPageScan();
+    await showPageScan(params);
   } else {
-    const src = params.get("src");
+    const src = params.has("ref") ? await consume(params.get("ref"), "image") : params.get("src");
     if (src) scanSrc(src);
+    else if (params.has("ref")) setStatus("Image expired or already opened. Scan again.", false);
   }
   // Re-fit whenever the content's height changes. Resizing the window doesn't
   // change the body's height, so this can't loop.
@@ -498,4 +525,4 @@ function init() {
 
 localize();
 initTheme({ toggle: els.themeToggle, moon: els.moon, sun: els.sun });
-init();
+init().catch(() => setStatus("Scan storage unavailable. Check access and scan again.", false));

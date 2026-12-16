@@ -15,7 +15,7 @@ Blocker
 **Summary** (short description, ≤132 chars)
 
 ```
-Allow only the sites you choose and block navigation to everything else. One-click on/off, syncable allowlist. No data collected.
+Allow only the sites you choose and block navigation to everything else. One-click on/off, syncable allowlist. Local logs.
 ```
 
 **Category**
@@ -32,8 +32,8 @@ and everything else is blocked. Great for focus sessions, kiosks, shared
 computers, or keeping yourself on task.
 
 FEATURES
-• One-click blocking — start from the popup and the tab you're on is allowed
-  automatically, so you never lock yourself out. A red ON badge shows when active.
+• Choose a host, whole domain or temporary exception before you start.
+  A warning badge appears when blocking is incomplete.
 • Allow by base domain — allowing example.com allows every subdomain (www, app, …).
   Add the current tab with a button, or type any domain by hand.
 • Friendly block page — disallowed sites land on a plain warning with a single
@@ -53,7 +53,7 @@ FEATURES
 • Sweeps open tabs — turning blocking on also handles tabs you already had open.
 • Sync across devices (optional) — roam your allowlist through your own browser
   account. Off by default; whether blocking is on stays per-device.
-• Backup & restore — export all your settings and data to a JSON file and import
+• Backup & restore — export portable settings to a JSON file and import
   it on another machine. Importing replaces what's on the device.
 • Exam-kiosk / managed mode — on machines you manage, an administrator can push a
   locked allowlist and force blocking on via Chrome policy; the student then can't
@@ -63,12 +63,7 @@ FEATURES
 • Dark and light themes that follow your system preference.
 
 PRIVACY
-Blocker collects no data. By default everything is stored locally and the
-extension sends nothing anywhere. No analytics, no tracking, no network requests
-of its own. The pages you navigate to are checked in-browser only to decide
-allow/block and are never stored or transmitted. An optional "Sync across devices"
-toggle (off by default) lets the browser roam just your allowlist through your own
-browser account; the data still never goes to the developer.
+Blocker keeps blocked hosts, timestamps and session events locally. Use Options → Log to review or clear activity. Backups omit activity and PIN verification data by default. Optional account sync shares only your allowlist through your browser account.
 ```
 
 ---
@@ -93,14 +88,7 @@ Blocker blocks navigation to any website that is not on a user-defined allowlist
 
 **Are you using remote code?** No — all code is bundled in the package.
 
-**Data usage** — declare that the extension does **not** collect or use any of the
-listed data types. The navigated URLs are evaluated in-browser only to make the
-allow/block decision and are never collected. `chrome.storage.local` is not
-off-device collection; the optional `chrome.storage.sync` (used only if the user
-enables "Sync across devices") roams the allowlist through the user's own browser
-account, not to the developer, so it is likewise not developer collection. Certify
-all three: not sold to third parties; not used or transferred for purposes
-unrelated to the single purpose; not used to determine creditworthiness / lending.
+**Data usage** — Explain local URL evaluation, retention of up to 200 blocked hostnames and 500 session events, optional activity and PIN-verifier exports and optional browser-account sync of allowlist entries. Clear activity under Options → Log. No activity is sent to a developer service.
 
 **Privacy policy URL**
 

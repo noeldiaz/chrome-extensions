@@ -12,9 +12,9 @@
 //   - manifest permissions stripped (e.g. Safari has no offscreen/downloads),
 //   - a generated build-config.js flips runtime FEATURES off,
 //   - unsupported files dropped from the output.
-import { existsSync, readFileSync, writeFileSync, rmSync, mkdirSync, cpSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, rmSync, mkdirSync, cpSync, readdirSync, renameSync, mkdtempSync, lstatSync } from "node:fs";
 import { join, dirname } from "node:path";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -58,47 +58,59 @@ const TARGETS = {
   },
 };
 
-// Never shipped in a build — tooling, sources, dev-only files.
-const EXCLUDE = new Set([
-  "node_modules",
-  "src",
-  "test",
-  "scripts",
-  "enterprise",
-  "screenshots", // raw store-listing grabs — not shipped
-  "store", // framed store assets (screenshots, marquee) — not shipped
-  "icon.svg", // icon source — runtime uses the PNGs in icons/
-  "eslint.config.js",
-  "package.json",
-  "package-lock.json",
-  ".gitignore",
-  ".DS_Store",
-]);
+// Explicit runtime inventory. Never copy arbitrary files from working trees.
+const runtime = {
+  blocker: "audit.js background.js backup.js blocked.html blocked.js dialog.js i18n.js lib.js options.html options.js pin.js pinpad.js popup.css popup.html popup.js psl-data.js schema.json sync-core.js sync.js",
+  picker: "LICENSE backup.js dialog.js i18n.js lib.js options.html options.js palette.js popup.css popup.html popup.js sync-core.js sync.js theme.js",
+  qrmaker: "LICENSE background.js backup.js dialog.js editor.html editor.js history.html history.js i18n.js icons.js idb.js lib.js options.html options.js popup.css popup.html popup.js result.html result.js scanpage.js sync-core.js sync.js theme.js vendor/jsqr.js vendor/qr-code-styling.js",
+  refresher: "background.js backup.js dialog.js i18n.js lib.js options.html options.js popup.css popup.html popup.js sync-core.js sync.js",
+  screener: "annotator.js app.css background.js backup.js build-config.js dialog.js editor.html editor.js i18n.js idb.js lib.js offscreen.html offscreen.js options.html options.js popup.html popup.js sync-core.js sync.js theme.js vendor/konva.min.js",
+  timer: "app.html app.js background.js chimes.js controllers.js i18n.js lib.js offscreen.html offscreen.js options.html options.js popup.css popup.html popup.js sync-core.js sync.js theme.js",
+};
+const prepared = new Set();
 
-// Docs never belong in a shipped package (privacy policy goes in the store listing).
-const EXCLUDE_RE = /\.md$/i;
+function prepare(srcDir, ext) {
+  if (prepared.has(ext)) return;
+  const pkg = JSON.parse(readFileSync(join(srcDir, "package.json")));
+  const lock = JSON.parse(readFileSync(join(srcDir, "package-lock.json")));
+  const manifest = JSON.parse(readFileSync(join(srcDir, "manifest.json")));
+  if (![pkg.version, lock.version, lock.packages[""].version].every(v => v === manifest.version)) {
+    throw Error("Version drift in " + ext);
+  }
+  for (const args of [["run", "lint"], ["test"], ["run", "build:css"]]) {
+    execFileSync("npm", args, { cwd: srcDir, stdio: "pipe" });
+  }
+  prepared.add(ext);
+}
 
-// Cruft to drop anywhere in the tree (copied subdirs would otherwise carry it):
-// macOS metadata, and the 512px icon source (the manifest ships 16/32/48/128 only;
-// 512 is kept in source for the store-asset compositor).
-const SKIP_RE = /(^|\/)\.DS_Store$|(^|\/)icon512\.png$/;
-
-function buildCss(srcDir, ext) {
-  try {
-    execSync("npm run build:css", { cwd: srcDir, stdio: "ignore" });
-  } catch {
-    console.warn(`  ! build:css failed for ${ext} — copying existing compiled CSS`);
+function copyExt(srcDir, outDir, ext) {
+  const locales = readdirSync(join(srcDir, "_locales"), { withFileTypes: true })
+    .filter(entry => entry.isDirectory()).map(entry => "_locales/" + entry.name + "/messages.json");
+  const manifest = JSON.parse(readFileSync(join(srcDir, "manifest.json")));
+  const files = ["manifest.json", ...runtime[ext].split(" "), ...Object.values(manifest.icons), ...locales];
+  for (const name of files) {
+    if (name.startsWith("/") || name.includes("..")) throw Error("Invalid path " + name);
+    const path = join(srcDir, name);
+    if (!lstatSync(path).isFile()) throw Error("Expected regular file " + name);
+    cpSync(path, join(outDir, name));
   }
 }
 
-function copyExt(srcDir, outDir) {
-  mkdirSync(outDir, { recursive: true });
-  for (const name of readdirSync(srcDir)) {
-    if (EXCLUDE.has(name) || EXCLUDE_RE.test(name)) continue;
-    cpSync(join(srcDir, name), join(outDir, name), {
-      recursive: true,
-      filter: (src) => !SKIP_RE.test(src),
-    });
+function verify(dir) {
+  const manifest = JSON.parse(readFileSync(join(dir, "manifest.json")));
+  const references = [manifest.action.default_popup, manifest.options_ui.page,
+    manifest.background?.service_worker, ...(manifest.background?.scripts || []),
+    manifest.storage?.managed_schema, "_locales/" + manifest.default_locale + "/messages.json"];
+  for (const name of readdirSync(dir)) {
+    if (!/\.(html|js)$/.test(name)) continue;
+    const text = readFileSync(join(dir, name), "utf8");
+    const pattern = name.endsWith(".html")
+      ? /<(?:script|link)\b[^>]*?\b(?:src|href)=["']([^"']+)["']/g
+      : /(?:from\s+|import\s*)["'](\.\/[^"']+)["']/g;
+    for (const match of text.matchAll(pattern)) references.push(match[1]);
+  }
+  for (const name of references.filter(Boolean)) {
+    if (!existsSync(join(dir, name))) throw Error("Missing runtime dependency " + name);
   }
 }
 
@@ -149,24 +161,34 @@ function dropFiles(outDir, target) {
 
 function build(targetName, only) {
   const target = TARGETS[targetName];
-  if (!target) {
+  if (!Object.hasOwn(TARGETS, targetName)) {
     console.error(`Unknown target "${targetName}". Known: ${Object.keys(TARGETS).join(", ")}`);
     process.exit(1);
   }
   for (const ext of only ? [only] : EXTENSIONS) {
+    if (!EXTENSIONS.includes(ext)) throw Error("Unknown extension " + ext);
     const srcDir = join(ROOT, ext);
     const outDir = join(DIST, targetName, ext);
     console.log(`• ${ext} → dist/${targetName}/${ext}`);
-    buildCss(srcDir, ext);
-    rmSync(outDir, { recursive: true, force: true });
-    copyExt(srcDir, outDir);
-    overlayShared(outDir, ext);
-    transformManifest(outDir, target, ext);
-    writeBuildConfig(srcDir, outDir, targetName, target);
-    dropFiles(outDir, target);
+    prepare(srcDir, ext);
+    mkdirSync(dirname(outDir), { recursive: true });
+    const stage = mkdtempSync(join(dirname(outDir), ".stage-"));
+    try {
+      copyExt(srcDir, stage, ext);
+      overlayShared(stage, ext);
+      transformManifest(stage, target, ext);
+      writeBuildConfig(srcDir, stage, targetName, target);
+      dropFiles(stage, target);
+      verify(stage);
+      rmSync(outDir, { recursive: true, force: true });
+      renameSync(stage, outDir);
+    } finally {
+      rmSync(stage, { recursive: true, force: true });
+    }
   }
 }
 
+execFileSync(process.execPath, [join(ROOT, "tools/check-shared.mjs")]);
 const [, , targetArg = "chrome", extArg] = process.argv;
 const targets = targetArg === "all" ? Object.keys(TARGETS) : [targetArg];
 for (const tn of targets) build(tn, extArg);

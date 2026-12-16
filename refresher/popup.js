@@ -69,9 +69,17 @@ async function activeTab() {
 
 // --- live countdown (popup only; SW runs no timers) ---
 
+let ticking = false;
 async function tickCountdown() {
+  if (ticking) return;
+  ticking = true;
+  try { await paintCountdown(); } finally { ticking = false; }
+}
+
+async function paintCountdown() {
+  const alarms = new Map((await chrome.alarms.getAll()).map(a => [a.name, a]));
   for (const span of listEl.querySelectorAll("[data-countdown]")) {
-    const alarm = await chrome.alarms.get(alarmName(span.dataset.countdown));
+    const alarm = alarms.get(alarmName(span.dataset.countdown));
     const remaining = alarm ? secondsUntil(alarm.scheduledTime) : NaN;
     span.textContent = Number.isFinite(remaining) ? formatMMSS(remaining) : "--:--";
   }
@@ -158,8 +166,15 @@ function buildRow(tabId, target) {
   return row;
 }
 
+const targetKey = chrome.storage.session ? "targets" : "sessionTargets";
+async function getTargets() {
+  return (await (chrome.storage.session || chrome.storage.local).get({ [targetKey]: {} }))[targetKey];
+}
+let draw = 0;
 async function renderList() {
-  const { targets } = await chrome.storage.local.get({ targets: {} });
+  const current = ++draw;
+  const targets = await getTargets();
+  if (current !== draw) return;
   const ids = Object.keys(targets);
 
   listEl.replaceChildren();
@@ -172,6 +187,26 @@ async function renderList() {
   else stopCountdown();
 
   await updateAddButton(targets);
+  const { savedSchedules } = await chrome.storage.local.get({ savedSchedules: {} });
+  if (current !== draw) return;
+  const suggestions = document.getElementById("suggestions");
+  suggestions.replaceChildren();
+  for (const [id, schedule] of Object.entries(savedSchedules)) {
+    if (Object.values(targets).some(t => t.generation === id)) continue;
+    const total = Math.max(MIN_TOTAL_SECONDS, schedule.minutes * 60 + schedule.seconds);
+    const row = document.createElement("div");
+    const reconnect = document.createElement("button");
+    reconnect.textContent = "Reconnect " + formatMMSS(total) + " to this tab";
+    reconnect.onclick = async () => { await applyPreset(total); await addOrUpdate(id); };
+    const forget = document.createElement("button");
+    forget.textContent = "Forget";
+    forget.onclick = async () => {
+      await chrome.runtime.sendMessage({type: "forget", id});
+      await renderList();
+    };
+    row.append(reconnect, " · ", forget);
+    suggestions.append(row);
+  }
 }
 
 async function updateAddButton(targets) {
@@ -186,12 +221,20 @@ async function commitIntervalFields() {
   const { minutes, seconds, total } = readInterval();
   minutesEl.value = minutes;
   secondsEl.value = seconds;
-  await syncSet({ minutes, seconds });
+  if (total >= MIN_TOTAL_SECONDS) await syncSet({ minutes, seconds }).catch(() => { statusEl.textContent = t("cannotRefresh"); });
   highlightActivePreset(total);
   return { minutes, seconds, total };
 }
 
-async function addOrUpdate() {
+const retry = document.getElementById("retrySchedule");
+function retrySchedule(action) {
+  statusEl.textContent = "Schedule change unconfirmed. Check the tab and retry.";
+  retry.hidden = false;
+  retry.onclick = action;
+}
+
+async function addOrUpdate(reconnect) {
+  retry.hidden = true;
   const { minutes, seconds, total } = await commitIntervalFields();
   if (total < MIN_TOTAL_SECONDS) {
     statusEl.textContent = t("minIntervalError", [String(MIN_TOTAL_SECONDS)]);
@@ -205,8 +248,8 @@ async function addOrUpdate() {
   }
   statusEl.textContent = "";
   try {
-    await chrome.runtime.sendMessage({
-      type: "arm",
+    const reply = await chrome.runtime.sendMessage({
+      type: "arm", reconnect,
       tabId: tab.id,
       totalSeconds: total,
       tabTitle: tab.title || "",
@@ -214,17 +257,23 @@ async function addOrUpdate() {
       minutes,
       seconds,
     });
+    if (!reply?.ok) throw Error();
   } catch {
-    return; // service worker unreachable — leave state as-is
+    retrySchedule(() => addOrUpdate(reconnect));
+    return;
   }
   await renderList();
 }
 
 async function stopTarget(tabId) {
+  retry.hidden = true;
+  statusEl.textContent = "";
   try {
-    await chrome.runtime.sendMessage({ type: "disarm", tabId });
+    const reply = await chrome.runtime.sendMessage({ type: "disarm", tabId });
+    if (!reply?.ok) throw Error();
   } catch {
-    return; // service worker unreachable — leave state as-is
+    retrySchedule(() => stopTarget(tabId));
+    return;
   }
   await renderList();
 }
@@ -236,7 +285,7 @@ async function jumpToTab(tabId) {
     if (tab.windowId != null) await chrome.windows.update(tab.windowId, { focused: true });
     window.close();
   } catch {
-    await stopTarget(tabId);
+    statusEl.textContent = t("cannotRefresh");
   }
 }
 
@@ -244,7 +293,7 @@ async function applyPreset(totalSeconds) {
   minutesEl.value = Math.floor(totalSeconds / 60);
   secondsEl.value = totalSeconds % 60;
   await commitIntervalFields();
-  await updateAddButton((await chrome.storage.local.get({ targets: {} })).targets);
+  await updateAddButton(await getTargets());
 }
 
 function blockNonInteger(e) {
@@ -254,7 +303,7 @@ function blockNonInteger(e) {
 
 // --- wiring ---
 
-addEl.addEventListener("click", addOrUpdate);
+addEl.addEventListener("click", () => addOrUpdate());
 themeToggleEl.addEventListener("click", toggleTheme);
 document.getElementById("settings").addEventListener("click", () => chrome.runtime.openOptionsPage());
 
@@ -268,9 +317,9 @@ preserveScrollEl.addEventListener("change", async () => {
       return;
     }
     statusEl.textContent = "";
-    await syncSet({ preserveScroll: true });
+    await chrome.storage.local.set({ preserveScroll: true });
   } else {
-    await syncSet({ preserveScroll: false });
+    await chrome.storage.local.set({ preserveScroll: false });
     await chrome.permissions.remove({ origins: SCROLL_ORIGINS }).catch(() => {}); // tidy up the grant
   }
 });
@@ -294,7 +343,7 @@ presetsEl.addEventListener("click", (e) => {
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.targets) renderList();
+  if (area === (chrome.storage.session ? "session" : "local") && changes[targetKey]) renderList();
 });
 
 // Live-refresh the refresh defaults (interval + scroll) when another signed-in
@@ -304,20 +353,21 @@ chrome.storage.onChanged.addListener(async (_changes, area) => {
 });
 
 async function loadPreserveScroll() {
-  const { preserveScroll } = await syncGet({ preserveScroll: false });
+  const { preserveScroll } = await chrome.storage.local.get({ preserveScroll: false });
   // Reflect the real grant — the user may have revoked the host permission in settings.
   const granted = preserveScroll && (await chrome.permissions.contains({ origins: SCROLL_ORIGINS }));
   preserveScrollEl.checked = granted;
-  if (preserveScroll && !granted) await syncSet({ preserveScroll: false });
+  if (preserveScroll && !granted) statusEl.textContent = t("scrollNeedsAccess");
 }
 
 // Load the synced refresh defaults (interval + scroll) into the popup fields.
 // Shared by initial load() and the sync onChanged listener.
 async function loadDefaults() {
   const { minutes, seconds } = await syncGet({ minutes: 15, seconds: 0 });
-  minutesEl.value = minutes;
-  secondsEl.value = seconds;
-  highlightActivePreset(minutes * 60 + seconds);
+  const total = Math.max(MIN_TOTAL_SECONDS, minutes * 60 + seconds);
+  minutesEl.value = Math.floor(total / 60);
+  secondsEl.value = total % 60;
+  highlightActivePreset(total);
   await loadPreserveScroll();
 }
 
@@ -327,5 +377,10 @@ async function load() {
 }
 
 localize();
+if (MIN_TOTAL_SECONDS === 60) {
+  const shortest = presetsEl.querySelector('[data-seconds="30"]');
+  shortest.disabled = true;
+  shortest.textContent = "60s minimum";
+}
 loadTheme();
 load();

@@ -85,7 +85,7 @@ export function timerTickStep(totalSec) {
       break;
     }
   }
-  return { major, minor: major >= 5 ? major / 5 : major };
+  return { major, minor: major / 5 };
 }
 
 // Wall-clock parts for the clock tool. hour12 swaps 24h → 12h and returns a meridiem.
@@ -139,4 +139,33 @@ export function lapRows(laps = []) {
     });
   }
   return rows.reverse();
+}
+
+export function chainBoundary(rows, index, after) {
+  if (after) {
+    while (index < rows.length - 1 && rows[index].linkedNext) index++;
+    return index + 1;
+  }
+  while (index > 0 && rows[index - 1].linkedNext) index--;
+  return index;
+}
+
+export function removeRow(rows, id) {
+  const index = rows.findIndex(row => row.id === id);
+  if (index < 0) return rows;
+  return rows.map((row, i) => i === index - 1 && row.linkedNext
+    ? { ...row, linkedNext: false } : row).filter(row => row.id !== id);
+}
+
+export function mergeCollections(before, proposed, latest) {
+  const byName = list => new Map(list.map(entry => [entry.name, entry]));
+  const old = byName(before), next = byName(proposed), result = byName(latest);
+  for (const name of new Set([...old.keys(), ...next.keys()])) {
+    const original = JSON.stringify(old.get(name));
+    if (original === JSON.stringify(next.get(name))) continue;
+    if (original !== JSON.stringify(result.get(name))) throw Error("Collection changed");
+    if (next.has(name)) result.set(name, next.get(name));
+    else result.delete(name);
+  }
+  return [...result.values()].sort((a, b) => a.name.localeCompare(b.name));
 }

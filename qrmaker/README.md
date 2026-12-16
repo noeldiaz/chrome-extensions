@@ -38,10 +38,7 @@ Manifest V3.
   Settings to keep your saved style **presets** (and the default preset) in sync
   on every device where you're signed in to this browser. Off by default; the
   saved logo images and the page-scan handoff always stay local to each device.
-- **Backup & restore** *(opt-in)* — export everything (settings, saved logos, and
-  created-code history) to a JSON file, or import one to restore it on another
-  machine (Settings → Backup & restore). Imports are confirmed first and replace
-  what's on the device.
+- **Backup & restore** — save presets, theme and logos to JSON. History requires explicit selection. Recognized sensitive payloads require an explicit save in the editor. Restoring turns off sync on this device and leaves the account copy intact.
 - **Right-click menus** — make a code for the **page**, a **link**, a **text
   selection**, or an **image address**; opens the editor prefilled.
 - **Decode / scan** — right-click any image → **Scan QR code from this image**,
@@ -54,7 +51,7 @@ Manifest V3.
   the advanced editor to restyle and re-export; a structured payload reopens in
   its own form (e.g. a scanned Wi-Fi code lands in the Wi-Fi fields). Camera
   frames and page pixels are decoded locally and never leave the browser.
-- **History** — every code you download or copy is logged (content, source,
+- **History** — ordinary codes you download or copy enter history (content, source,
   date) to a **History** page (clock icon in the popup/editor, or right-click the
   toolbar icon). Re-open any past code in the editor to tweak it, delete rows, or
   clear all. Kept locally in IndexedDB, capped at the newest 200.
@@ -100,13 +97,14 @@ directory).
 
 ## Package for distribution
 
+From the repository root with dependencies installed, build and package a clean runtime tree.
+The ZIP must open directly to `manifest.json`. Extract into a fresh folder and smoke-test the popup,
+settings and background behavior before release.
+
 ```bash
-npm run build:css && zip -r qrmaker.zip \
-  manifest.json popup.html popup.js editor.html editor.js result.html result.js \
-  history.html history.js options.html options.js background.js scanpage.js lib.js idb.js sync.js dialog.js backup.js theme.js icons.js i18n.js popup.css \
-  _locales \
-  vendor/qr-code-styling.js vendor/jsqr.js \
-  icons/icon16.png icons/icon32.png icons/icon48.png icons/icon128.png
+node build.mjs chrome qrmaker &&
+  (cd dist/chrome/qrmaker && zip -qr -FS ../qrmaker.zip .)
+unzip -t dist/chrome/qrmaker.zip
 ```
 
 Excludes source/tooling (`src/`, `node_modules/`, `test/`, `eslint.config.js`,
@@ -142,9 +140,7 @@ include them.
   toggling it migrates the synced keys (`presets`, `defaultPresetId`) between the
   two areas. The opt-in flag, theme, page-scan handoff, and logo images stay
   local.
-- `backup.js` — settings/data export & import: bundles every `chrome.storage`
-  key plus the IndexedDB stores (saved logos + created-code history, via
-  `idb.js`'s `exportAll`/`importAll`) into a tagged JSON file and restores it.
+- backup.js — settings and selected IndexedDB sections with local rollback.
 - `dialog.js` — minimal promise-based confirm modal (used to confirm a restore
   before it overwrites current data).
 - `vendor/jsqr.js` — vendored [jsQR](https://github.com/cozmo/jsQR)

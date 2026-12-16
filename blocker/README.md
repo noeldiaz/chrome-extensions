@@ -5,7 +5,7 @@ Manifest V3.
 
 ## Features
 
-- **One-click blocking** — start blocking from the popup; the tab you're on is auto-allowed so you don't lock yourself out. A red **ON** badge shows when it's active.
+- **One-click blocking** — start blocking from the popup; choose an exact host, its domain and subdomains or a single-session host exception before starting. Click the add button to approve it. An equals sign marks an exact host. A **!** badge means rules may be incomplete. Check access and retry.
 - **Unlock PIN** — when you start blocking, a numeric keypad has you set a PIN (length configurable 4–8 digits in Options). Stopping blocking later requires that PIN, so it's harder to give in on impulse. The PIN is stored hashed and only on this device.
 - **Master PIN** — set an override PIN ahead of time in Options that *always* stops blocking, in case someone locks the extension with a PIN you don't know. The stop keypad accepts either the session PIN or the master PIN. Stored hashed, local only.
 - **Exam-kiosk / managed mode** — on machines you manage, an administrator can push a locked allowlist and force blocking on via Chrome policy (`chrome.storage.managed`); the student then can't add/remove sites, stop blocking, or open Options. See [`enterprise/KIOSK.md`](enterprise/KIOSK.md).
@@ -18,7 +18,7 @@ Manifest V3.
 - **Sweeps open tabs** — turning blocking on sends already-open disallowed tabs to the block page, not just future navigations.
 - **Two-tab popup** — *Control* (start/stop + allow this tab + session timer) and *Allowed* (manage the list). Options has its own tabs: *Settings*, *Allowed* (full add/remove), *Log*, and *About*.
 - **Sync across devices** *(opt-in)* — a toggle in Options syncs your allowlist across the devices you're signed in to. Whether blocking is on stays local to each device. Off by default.
-- **Backup & restore** — export all your settings and data to a JSON file, or import one to restore them on another machine (Options → Backup & restore). Imports are confirmed first and replace what's on the device.
+- **Backup & restore** — export portable settings to a JSON file, or import one to restore them on another machine (Options → Backup & restore). Review differences before confirming. Restoring turns off sync on this device and leaves the account copy intact. Logs and the master PIN verifier require explicit selection and are exported as plaintext JSON.
 - **Opt-in host access** — Blocker asks for permission to watch your navigations only the first time you start blocking, not at install.
 - **Dark / light theme** — slate palette, follows OS preference, manual toggle.
 
@@ -71,14 +71,14 @@ Load unpacked from `chrome://extensions` (Developer mode → Load unpacked → t
 
 ## Package for distribution
 
-Build CSS, then zip only the runtime files:
+From the repository root with dependencies installed, build and package a clean runtime tree.
+The ZIP must open directly to `manifest.json`. Extract into a fresh folder and smoke-test the popup,
+settings and background behavior before release.
 
 ```bash
-npm run build:css && zip -r blocker.zip \
-  manifest.json popup.html popup.css popup.js options.html options.js \
-  blocked.html blocked.js background.js lib.js psl-data.js i18n.js sync.js dialog.js backup.js pinpad.js pin.js audit.js \
-  _locales \
-  icons/icon16.png icons/icon32.png icons/icon48.png icons/icon128.png
+node build.mjs chrome blocker &&
+  (cd dist/chrome/blocker && zip -qr -FS ../blocker.zip .)
+unzip -t dist/chrome/blocker.zip
 ```
 
 Excludes source/tooling (`src/`, `node_modules/`, `eslint.config.js`, `test/`, `scripts/`, `icons/icon512.png`).
@@ -98,7 +98,7 @@ Excludes source/tooling (`src/`, `node_modules/`, `eslint.config.js`, `test/`, `
 - `sync.js` — opt-in cross-device sync. A `syncEnabled` flag in `chrome.storage.local` selects the active area (`sync` when on, else `local`) for the `allowed` list; toggling migrates it between areas. The blocking switch always uses `chrome.storage.local`.
 - `lib.js` — pure helpers (URL/host parsing, base-domain reduction, allow matching, the block decision, and the `declarativeNetRequest` rule builder), shared by popup/background/blocked and unit-tested.
 - `dialog.js` — minimal promise-based confirm modal used before removing or clearing allowlist entries, and before restoring a backup.
-- `backup.js` — settings/data export & import: bundles every `chrome.storage` key into a tagged JSON file and restores it (used by the Options → Backup & restore controls).
+- `backup.js` — settings/data export & import: bundles portable `chrome.storage` key into a tagged JSON file and restores it (used by the Options → Backup & restore controls).
 - `i18n.js` / `_locales/` — localization. `_locales/en/messages.json` is the catalog; `localize()` applies it via `data-i18n` / `data-i18n-attr`, and `t()` wraps `chrome.i18n.getMessage`. Add a locale by dropping in `_locales/<lang>/messages.json`.
 - `src/styles.css` → `popup.css` — Tailwind v4 source and compiled output.
 

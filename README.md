@@ -12,6 +12,7 @@ chrome-extensions/
   qrmaker/          QR code for the active tab's URL (MV3)
   picker/           On-screen color picker / eyedropper (MV3)
   blocker/          Allowlist navigation blocker (MV3)
+  timer/            Clock, stopwatch, countdowns and saved timer groups (MV3)
   build.mjs         Multi-target packager → dist/<target>/<ext>/
   <next-extension>/
 ```
@@ -28,6 +29,11 @@ new subdirectories here, not as separate repos.
 | [qrmaker](qrmaker/) | Show a scannable QR code for the current tab's URL |
 | [picker](picker/) | Pick any on-screen color with the eyedropper; copy HEX/RGB/HSL and more |
 | [blocker](blocker/) | Allow only the sites you choose; block navigation to everything else |
+| [timer](timer/) | Clock, stopwatch, countdowns and linked groups |
+
+## Repository tests
+
+See [the test guide](tools/qa/README.md) for the Node, Chromium and Python suites, individual extension runs and the strict coverage gate.
 
 ## Working in an extension
 
@@ -75,12 +81,12 @@ node build.mjs firefox screener  # one target, one extension
 
 Found a vulnerability? Please report it privately — see [SECURITY.md](SECURITY.md)
 for how, what's in scope, and the disclosure policy. Each extension's data
-handling is documented in its own `PRIVACY.md`.
+handling is described in each extension’s documentation. Timer still needs a reviewed privacy notice.
 
 ## Requirements
 
-Node 18+ (for the built-in `node:test` runner) and a Chromium browser. Minimum
+Node 22+ (for the built-in `node:test` runner) and a Chromium browser. Minimum
 Chrome version is per-extension (Refresher 110+, Screener 116+, QRmaker 110+,
-Picker 95+, Blocker 110+). Microsoft Edge (Chromium) runs the same build as
+Picker 95+, Blocker 110+, Timer 110+). Microsoft Edge (Chromium) runs the same build as
 Chrome. Safari and Firefox 121+ are supported via `build.mjs` targets (see
 [SAFARI.md](SAFARI.md)).

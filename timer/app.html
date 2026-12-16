@@ -8,6 +8,15 @@
   <body class="invisible flex min-h-screen flex-col bg-slate-100 text-slate-900 dark:bg-slate-900 dark:text-slate-100">
     <div id="flash"></div>
     <!-- discrete screen-reader announcements (countdown end, laps) -->
+    <section id="saveFailure" hidden role="alert" class="p-2 text-xs text-red-500">
+      <span id="saveReason"></span>
+      <button id="retryChange" type="button" class="underline">Retry</button>
+      <button id="dismissChange" type="button" class="underline">Dismiss</button>
+    </section>
+    <div id="scheduleWarning" hidden role="alert" class="p-2 text-xs text-red-500">Background scheduling failed. Check running timers.
+      <button id="retryAlarms" type="button" class="underline">Retry</button>
+    </div>
+    <p id="alertWarning" hidden role="status" class="p-2 text-xs text-red-500"></p>
     <div id="sr-status" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
 
     <!-- header: brand + tool switcher + window controls -->

@@ -83,3 +83,9 @@ export function planScrollSteps(total, viewportHeight, maxTiles = 40) {
   if (steps[steps.length - 1] !== last && steps.length < maxTiles) steps.push(last);
   return steps.filter((y, i) => i === 0 || y !== steps[i - 1]);
 }
+
+export function secureEndpoint(raw) {
+  if (!isValidHttpUrl(raw)) return false;
+  const u = new URL(raw);
+  return u.protocol === "https:" && !u.username && !u.password;
+}

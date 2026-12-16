@@ -49,13 +49,13 @@ multipart/form-data fields:
 | `page_url`   | string          | no       | URL of the page that was captured (may be absent for full-screen) |
 | `meta`       | string (JSON)   | no       | JSON-encoded object, see below |
 
-`meta` decodes to:
+`meta` has optional fields. Accept the optional Idempotency-Key header. Scope the key to the authenticated submitter and endpoint, store it with the ticket in the same transaction and use a unique constraint. Return the existing response for an identical retry. Reject changed content under the same key. Keep older requests without a key working. Test concurrent submissions and a disconnected response after commit.
+
+An example metadata object follows.
 
 ```json
 {
-  "mode": "visible|selection|fullpage|fullscreen|null",
   "pageTitle": "string|null",
-  "capturedAt": "ISO-8601 string|null",
   "userAgent": "string",
   "viewport": { "w": 1920, "h": 1080 },
   "devicePixelRatio": 2

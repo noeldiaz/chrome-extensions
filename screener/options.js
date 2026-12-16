@@ -1,9 +1,13 @@
+import { chooseSettings } from "./sync-core.js";
 import { loadTheme, wireTheme } from "./theme.js";
 import { localize, t } from "./i18n.js";
-import { isValidHttpUrl } from "./lib.js";
-import { syncGet, syncSet, isSyncOn, setSyncEnabled } from "./sync.js";
-import { downloadBackup, parseBackup, restoreBackup } from "./backup.js";
+import { secureEndpoint } from "./lib.js";
+import { ticketSettings, syncSet, isSyncOn, setSyncEnabled } from "./sync.js";
+import { downloadBackup, reviewRestore, readBackup, restoreBackup, recoverBackup } from "./backup.js";
 import { confirmDialog } from "./dialog.js";
+
+// Keep settings reachable if recovery fails. A pending journal still blocks export.
+await recoverBackup().catch(() => {});
 
 const APP = "screener";
 
@@ -24,33 +28,25 @@ function flash(message, ok = true) {
   if (ok) statusTimer = setTimeout(() => (statusEl.textContent = ""), 2500);
 }
 
-// http to a non-local host sends the bearer token in cleartext.
-function isInsecure(url) {
-  try {
-    const u = new URL(url);
-    return u.protocol === "http:" && !/^(localhost|127\.|\[?::1)/.test(u.hostname);
-  } catch {
-    return false;
-  }
-}
-
 async function save() {
   const endpoint = endpointEl.value.trim();
   const token = tokenEl.value.trim();
-  if (endpoint && !isValidHttpUrl(endpoint)) {
-    flash(t("enterValidUrl"), false);
-    return;
-  }
-  await syncSet({ endpoint, token });
-  if (token && isInsecure(endpoint)) {
-    flash(t("savedInsecure"), false);
-  } else {
+  if (endpoint && !secureEndpoint(endpoint)) return flash("Enter an HTTPS address without embedded credentials.", false);
+  try {
+    if (await isSyncOn()) {
+      await syncSet({ endpoint });
+      await chrome.storage.local.set({ token, tokenEndpoint: endpoint });
+    } else {
+      await chrome.storage.local.set({ endpoint, token, tokenEndpoint: endpoint });
+    }
     flash(t("saved"));
+  } catch {
+    flash("Could not save ticket settings. Check sync and retry.", false);
   }
 }
 
 async function load() {
-  const { endpoint, token } = await syncGet({ endpoint: "", token: "" });
+  const { endpoint, token } = await ticketSettings();
   endpointEl.value = endpoint;
   tokenEl.value = token;
 }
@@ -62,7 +58,9 @@ async function initSync() {
   syncToggleEl.addEventListener("change", async (e) => {
     const on = e.target.checked;
     try {
-      await setSyncEnabled(on);
+      const legacy = await chrome.storage.local.get(["token", "tokenEndpoint", "endpoint"]);
+      if (legacy.token && !legacy.tokenEndpoint) await chrome.storage.local.set({tokenEndpoint: legacy.endpoint || ""});
+      if (await setSyncEnabled(on, chooseSettings) === false) { e.target.checked = !on; return; }
       location.reload();
     } catch (err) {
       e.target.checked = !on; // revert (e.g. over the sync quota)
@@ -137,16 +135,17 @@ importFileEl.addEventListener("change", async () => {
   const file = importFileEl.files?.[0];
   importFileEl.value = ""; // let the same file be re-picked later
   if (!file) return;
-  let data;
+  let data, preview;
   try {
-    data = parseBackup(await file.text(), APP); // err.message is an i18n key
+    data = await readBackup(file, APP); // err.message is an i18n key
+    preview = await reviewRestore(data);
   } catch (err) {
-    backupFlash(t(err.message), false);
+    backupFlash(t(err.message) || "Could not review this backup. Check storage and retry.", false);
     return;
   }
   const ok = await confirmDialog({
     title: t("importTitle"),
-    body: t("importBody"),
+    body: preview,
     confirmLabel: t("importConfirm"),
     cancelLabel: t("cancel"),
   });

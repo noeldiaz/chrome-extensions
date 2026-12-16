@@ -1,3 +1,6 @@
+import { transfer, editCode, purgeTransfers } from "./sync.js";
+purgeTransfers().catch(() => {});
+
 // Right-click context menus that open the editor prefilled with the chosen
 // content. Decoding is a later phase; this is encode-only.
 
@@ -40,7 +43,7 @@ function dataFromInfo(info) {
 
 // A compact popup window for the scan result.
 function openResultWindow(query) {
-  chrome.windows.create({
+  return chrome.windows.create({
     url: chrome.runtime.getURL("result.html") + query,
     type: "popup",
     width: 460,
@@ -63,8 +66,7 @@ async function scanPageAndShow(tabId) {
   } catch (e) {
     payload = { results: [], tainted: 0, scanned: 0, error: e?.message || String(e) };
   }
-  await chrome.storage.session.set({ pageScan: payload });
-  openResultWindow("?mode=page");
+  await transfer("page", payload, key => openResultWindow("?mode=page&ref=" + key));
 }
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
@@ -73,18 +75,14 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     return;
   }
   if (info.menuItemId === "qr-scan-page") {
-    scanPageAndShow(tab?.id);
+    scanPageAndShow(tab?.id).catch(() => openResultWindow("?mode=page&failed=1"));
     return;
   }
   if (info.menuItemId === "qr-scan-image") {
-    if (info.srcUrl) openResultWindow("?src=" + encodeURIComponent(info.srcUrl));
+    if (info.srcUrl) transfer("image", info.srcUrl, key => openResultWindow("?ref=" + key)).catch(() => {});
     return;
   }
   const data = dataFromInfo(info);
   if (!data) return;
-  chrome.tabs
-    .create({
-      url: chrome.runtime.getURL("editor.html") + "?data=" + encodeURIComponent(data),
-    })
-    .catch(() => {});
+  editCode({ data }).catch(() => {});
 });
