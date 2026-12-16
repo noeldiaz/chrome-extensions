@@ -260,6 +260,8 @@ async function worker() {
     "zero",
     "cleanup",
     "budget",
+    "hidpi",
+    "wide",
     "navigate",
   ]) {
     let n = 0,
@@ -271,10 +273,10 @@ async function worker() {
         return [
           {
             result: {
-              vw: type === "size" ? 40000 : 20,
-              vh: type === "budget" ? 0 : type === "tall" ? 16001 : 100,
-              dpr: type === "zero" ? 0 : 1,
-              total: type === "tall" ? 60000 : 100 + (type === "truncate" && n > 1 ? 1 : 0),
+              vw: { size: 40000, wide: 20000, hidpi: 1265 }[type] ?? 20,
+              vh: { budget: 0, tall: 16001, wide: 4000, hidpi: 600 }[type] ?? 100,
+              dpr: { zero: 0, hidpi: 2 }[type] ?? 1,
+              total: ["tall", "hidpi"].includes(type) ? 60000 : 100 + (type === "truncate" && n > 1 ? 1 : 0),
               scrollX: 0,
               scrollY: y + ((type === "viewport" && n === 2) || (type === "after" && n === 3) ? 10 : 0),
             },
@@ -287,7 +289,7 @@ async function worker() {
     };
     const r = await send("fullpage");
     check(
-      r.ok === !["size", "viewport", "after", "navigate"].includes(type),
+      r.ok === !["size", "viewport", "after", "wide", "navigate"].includes(type),
       "geometry " + type + " " + r.error,
     );
   }

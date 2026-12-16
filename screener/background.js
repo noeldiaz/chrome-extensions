@@ -115,9 +115,9 @@ async function cropToSelection(dataUrl, sel) {
   return canvasToDataUrl(canvas);
 }
 
-async function stitchTiles(tiles, vw, total, dpr) {
+async function stitchTiles(tiles, vw, total, dpr, maxH = MAX_CANVAS_PX) {
   const W = Math.min(Math.round(vw * dpr), MAX_CANVAS_PX);
-  const H = Math.min(Math.round(total * dpr), MAX_CANVAS_PX);
+  const H = Math.min(Math.round(total * dpr), maxH);
   const canvas = new OffscreenCanvas(W, H);
   const ctx = canvas.getContext("2d");
   let truncated = total * dpr > H || vw * dpr > W;
@@ -331,11 +331,14 @@ async function captureFullPage(tab) {
   const tabId = tab.id;
   try {
     const m = await exec(tabId, measurePage);
-    if (Math.min(MAX_CANVAS_PX, m.total * m.dpr) * m.vw * m.dpr > MAX_PIXELS ||
-        m.vw * m.dpr > MAX_CANVAS_PX) fail();
+    // A long page on a high-DPI screen outgrows the pixel budget: keep the top
+    // part that fits and flag it truncated. Fail only when one screen can't fit.
+    const width = Math.round(m.vw * m.dpr);
+    const maxH = Math.min(MAX_CANVAS_PX, Math.floor(MAX_PIXELS / width));
+    if (width > MAX_CANVAS_PX || m.vh * m.dpr > maxH) fail();
     const steps = planScrollSteps(m.total, m.vh, MAX_FULLPAGE_TILES);
     const pageBottom = Math.max(0, m.total - m.vh);
-    const maxY = m.dpr > 0 ? MAX_CANVAS_PX / m.dpr : Infinity; // tiles starting past this can't fit the stitched canvas
+    const maxY = maxH / m.dpr; // tiles starting past this can't fit the stitched canvas
     const tiles = [];
     let truncated = false;
     try {
@@ -369,7 +372,7 @@ async function captureFullPage(tab) {
     if (tiles.length === 1) {
       return await finalizeCapture(tiles[0].dataUrl, "fullpage", tab, truncated ? { truncated: true } : {});
     }
-    const stitched = await stitchTiles(tiles, m.vw, m.total, m.dpr);
+    const stitched = await stitchTiles(tiles, m.vw, m.total, m.dpr, maxH);
     return await finalizeCapture(stitched.dataUrl, "fullpage", tab, stitched.truncated || truncated ? { truncated: true } : {});
   } catch (e) {
     return surfaceError(e);
