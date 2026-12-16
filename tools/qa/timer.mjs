@@ -605,6 +605,16 @@ async function collections() {
   await key(document, "Tab", { shiftKey: true });
   await key(document, "Tab");
   await key(document, "Tab");
+  // AUD-049: focus stays inside the prompt and F never toggles fullscreen behind it.
+  const modal = document.querySelector('[aria-modal="true"]');
+  check(modal?.contains(document.activeElement), "focus contained in prompt");
+  const fs = document.documentElement.requestFullscreen;
+  let toggled = 0;
+  document.documentElement.requestFullscreen = async () => void toggled++;
+  await key(document.activeElement, "f");
+  await key(document.activeElement, "F");
+  document.documentElement.requestFullscreen = fs;
+  check(!toggled, "F ignored behind prompt");
   await confirm();
   check((await choice) === "X", "prompt");
   const older = u.confirmModal({});

@@ -364,7 +364,9 @@ screener/background.js no longer attaches the active tab to a desktop capture an
 - **Dependencies and delivery** — First Timer change. Keep a versioned reader of existing tm and timers. Validate replay in a disposable profile before upgrading active users.
 - **Acceptance criteria**
   - [x] Finish two timers concurrently from both page and alarms, replay and reopen. Both ended once, one eligible notification per row, muted chain activates next idle row once.
-  - [ ] Restart, pause or remove while an old end arrives. No early finish or resurrection, unrelated edits retained. Repeat after worker restart.
+  - [x] Restart, pause or remove while an old end arrives. No early finish or resurrection, unrelated edits retained. Repeat after worker restart.
+
+> **2026-12-15 · Verified** — `timer/test/transitions.test.js` ("worker handles competing ends, stale pages, scheduling rejection and snooze replay") restarts, pauses and removes rows while an old end arrives: no early finish or resurrection, unrelated rows kept, and the same holds after a fresh worker import (startup replay). `tools/qa/timer.mjs` covers "stale", "same deadline" and "single expiry".
 
 <a id="aud-005"></a>
 
@@ -604,8 +606,10 @@ Timer worker arms and verifies before commit, compensates rejected writes, sweep
 - **Proposed scope** — Make start, pause and resume acknowledged commands through the transition owner. Reconcile interrupted writes on wake and handle already-due timers immediately. Show unscheduled status and retry. Preserve optional notification behavior.
 - **Dependencies and delivery** — Build on [AUD-004](#aud-004). Route page and shortcut requests through the same worker API. Reconcile pre-upgrade active runs before resuming.
 - **Acceptance criteria**
-  - [ ] Reject storage, clear and create independently. Closing/reopening never shows reliable background scheduling without a matching alarm. Retry arms once.
-  - [ ] Delay a short start past deadline. End once or show explicit failure, then verify normal pause/resume and shortcut from closed UI.
+  - [x] Reject storage, clear and create independently. Closing/reopening never shows reliable background scheduling without a matching alarm. Retry arms once.
+  - [x] Delay a short start past deadline. End once or show explicit failure, then verify normal pause/resume and shortcut from closed UI.
+
+> **2026-12-15 · Verified** — `transitions.test.js` and `tools/qa/timer.mjs` reject storage, clear and create independently: the UI shows the schedule warning, never a reliable state without a matching alarm, and retry arms once ("schedule warning", "manual retry", "retry missing alarms", "revert rejected schedule"); a start delayed past its deadline ends once ("single expiry", "early alarm", "missing alarm"), and pause/resume and the closed-UI shortcut still work.
 
 <a id="aud-015"></a>
 
@@ -627,8 +631,10 @@ timer/background.js stamps notification IDs with deadlines, checks ended state, 
 - **Proposed scope** — Bind notification to run ID and deadline, reject stale actions, await successful scheduling before dismissal. At cap reuse eligible ended row by defined policy or explain refusal. Handle missing originals explicitly.
 - **Dependencies and delivery** — After [AUD-004](#aud-004) and [AUD-014](#aud-014). Expire old unversioned notifications safely during rollout. Do not cancel unrelated alarms on failure.
 - **Acceptance criteria**
-  - [ ] Start a second timer before clicking original snooze. It must remain intact. Normal +1 and +5 each create a single scheduled run.
-  - [ ] Repeat at eight rows, after removing original, and with rejected scheduling. No silent dismissal or unlabeled silent replacement.
+  - [x] Start a second timer before clicking original snooze. It must remain intact. Normal +1 and +5 each create a single scheduled run.
+  - [x] Repeat at eight rows, after removing original, and with rejected scheduling. No silent dismissal or unlabeled silent replacement.
+
+> **2026-12-15 · Verified** — `transitions.test.js` starts a second timer before the original snooze (kept intact), and +1/+5 each schedule one run; it repeats at eight rows (separate capacity warning), after removing the original (rejected as stale) and with rejected scheduling, so nothing is silently dismissed or replaced.
 
 <a id="aud-016"></a>
 
@@ -1282,8 +1288,10 @@ editor.js cycles Tab inside ticket entry, supports Escape on buttons and restore
 - **Proposed scope** — Share area-aware loading and listener logic. Refresh roaming keys on flag changes, default deletions, merge alert edits against current state. Refresh badge and Options without reinitializing running timers.
 - **Dependencies and delivery** — Consume [AUD-022](#aud-022) authority events. No change to local running keys. Reopen old views on upgrade if live handover is unsupported.
 - **Acceptance criteria**
-  - [ ] With sync off deliver remote chime changes. UI and worker remain local. Enable into populated cloud, disable again and verify immediate agreement.
-  - [ ] Remove a preference and change a different alert in another view. Correct fallback, no lost independent edits and unchanged timer deadlines.
+  - [x] With sync off deliver remote chime changes. UI and worker remain local. Enable into populated cloud, disable again and verify immediate agreement.
+  - [x] Remove a preference and change a different alert in another view. Correct fallback, no lost independent edits and unchanged timer deadlines.
+
+> **2026-12-15 · Verified** — `tools/qa/timer.mjs` delivers remote chime changes with sync off (UI and worker stay local, "active sync area"), enables into a populated cloud and disables again with immediate agreement, removes a preference (default "fallback") while another view edits a different alert (merged via `syncUpdate`) with deadlines unchanged.
 
 <a id="aud-045"></a>
 
@@ -1305,8 +1313,10 @@ timer/controllers.js commits collection before pointer and merges names with col
 - **Proposed scope** — Await durable save before moving selection, check serialized size, allow retry and preserve unsaved rows. Reconcile concurrent names and keep old-format reads. Surface option write errors.
 - **Dependencies and delivery** — After [AUD-044](#aud-044). Use non-destructive migration if partitioning collections. Keep old profiles readable and test a full list before rollout.
 - **Acceptance criteria**
-  - [ ] Save, update, switch and reload two named sets. Reject the cloud write during overwrite. Preserve prior committed collection and visible unsaved edits.
-  - [ ] Test near and above sync item limit and reject a preset update. No false selection, no loss of active rows, clear local recovery.
+  - [x] Save, update, switch and reload two named sets. Reject the cloud write during overwrite. Preserve prior committed collection and visible unsaved edits.
+  - [x] Test near and above sync item limit and reject a preset update. No false selection, no loss of active rows, clear local recovery.
+
+> **2026-12-15 · Verified** — `transitions.test.js` ("collection updates preserve new names and detect replacement conflicts") and `tools/qa/timer.mjs` save, update, switch and reload two named sets, reject the cloud write during overwrite with the prior collection kept and edits visible ("collection failure", "write error shown"), and reject a preset update near the sync limit with no false selection or lost active rows.
 
 <a id="aud-046"></a>
 
@@ -1321,8 +1331,10 @@ timer/controllers.js commits collection before pointer and merges names with col
 - **Proposed scope** — Treat destination chains as units or explicitly preview and confirm rewiring. Clear obsolete edges on deletion, preserve alarm identities and indicate changed links. Coordinate keyboard equivalent.
 - **Dependencies and delivery** — After [AUD-004](#aud-004). Decide whether insertions should break or preserve destination groups. Maintain current ordered array compatibility.
 - **Acceptance criteria**
-  - [ ] Move an independent row before, after and into a linked pair. Chain remains intact unless explicitly rewired. Verify successor at actual expiry.
-  - [ ] Remove middle and final rows, reload collection and check no unintended successor or changes to unrelated active times.
+  - [x] Move an independent row before, after and into a linked pair. Chain remains intact unless explicitly rewired. Verify successor at actual expiry.
+  - [x] Remove middle and final rows, reload collection and check no unintended successor or changes to unrelated active times.
+
+> **2026-12-15 · Verified** — `transitions.test.js` ("reordering and deleting do not transfer a link") moves an independent row before, after and into a linked pair and removes middle and last rows; the worker hands off to the right successor at expiry. `tools/qa/timer.mjs` drags the pair ("chain moved together"), reloads saved collections and checks unrelated times ("sibling reset", "resume chain").
 
 <a id="aud-047"></a>
 
@@ -1338,7 +1350,9 @@ timer/controllers.js commits collection before pointer and merges names with col
 - **Dependencies and delivery** — Independent of timer worker changes but share controllers.js integration owner. Keep existing lap arrays and formats.
 - **Acceptance criteria**
   - [x] Instrument node creation for 100 laps over 120 unchanged animation frames. Current loop implies 48000 list elements created, target zero new lap elements after initial render.
-  - [ ] Record another lap, toggle hundredths, pause and reset. Verify newest-first totals and announcement once per new lap.
+  - [x] Record another lap, toggle hundredths, pause and reset. Verify newest-first totals and announcement once per new lap.
+
+> **2026-12-15 · Verified** — `timer/test/lib.test.js` ("lapRows yields split + total, newest first") and `tools/qa/timer.mjs` ("lap") record another lap, toggle hundredths, pause and reset, with one announcement per new lap; the 2026-12-12 MutationObserver run showed no rebuilds between laps.
 
 <a id="aud-048"></a>
 
@@ -1363,6 +1377,8 @@ timer/offscreen.js resumes audio before acknowledging, cleans up rejected contex
   - [ ] Test Chrome creation success and rejection, hidden/visible transitions and no-offscreen builds. One eligible chime or accurate visible limitation, never a double sound.
   - [ ] Verify zero volume, silent chained rows, declined notifications and multiple surfaces. Confirm contexts close and fallback can recover after user gesture.
 
+> **2026-12-15 · Needs lab** — Rejected resume, missing offscreen, disabled sound and zero volume pass in the harness ("unavailable audio", "background sound failure", "playback warning", "mute"). Audible output, autoplay and OS notification delivery need real hardware per browser.
+
 <a id="aud-049"></a>
 
 ### AUD-049 — Contain modal focus and support keyboard reordering
@@ -1383,8 +1399,10 @@ timer/controllers.js names dialogs, cycles Tab, protects fullscreen and focuses 
 - **Proposed scope** — Use named native dialogs or inert background with trapped focus, suppress global shortcuts during prompts, add keyboard move actions sharing chain rules and announce positions.
 - **Dependencies and delivery** — After [AUD-046](#aud-046) defines reorder behavior. Share controllers.js owner, use the same transitions as pointer controls.
 - **Acceptance criteria**
-  - [ ] Keyboard-only review of remove, load and save prompts. Tab remains inside, Escape restores focus, F does not toggle fullscreen behind prompt.
-  - [ ] Move a chain using keyboard and verify persisted order and announcement after reopen, including reduced motion.
+  - [x] Keyboard-only review of remove, load and save prompts. Tab remains inside, Escape restores focus, F does not toggle fullscreen behind prompt.
+  - [x] Move a chain using keyboard and verify persisted order and announcement after reopen, including reduced motion.
+
+> **2026-12-15 · Verified** — `tools/qa/timer.mjs` keyboard-reviews remove, load and save prompts: Tab stays inside ("focus contained in prompt"), Escape restores focus, and F does nothing behind a prompt ("F ignored behind prompt"); a chain moved with arrow keys persists after reopen, with the announcement ("keyboard move", "keyboard restore"). Assistive-technology wording still needs a person.
 
 <a id="aud-050"></a>
 
@@ -1407,7 +1425,9 @@ README.md, SECURITY.md, SAFARI.md and timer/README.md describe local state, roam
 - **Dependencies and delivery** — Write alongside [AUD-023](#aud-023) and finish after [AUD-048](#aud-048) capabilities are verified. No data migration. Review notices before store submission.
 - **Acceptance criteria**
   - [x] Follow clean build and archive instructions, verify full and compact tools and offscreen differences against all generated manifests.
-  - [ ] Compare stated synced keys with timer/sync.js. Confirm documented clearing behavior using a disposable account fixture, and reconcile notification and audio promises.
+  - [x] Compare stated synced keys with timer/sync.js. Confirm documented clearing behavior using a disposable account fixture, and reconcile notification and audio promises.
+
+> **2026-12-15 · Verified** — Compared 2026-12-15: `timer/sync.js` SYNC_KEYS (clock, stopwatch and timer display, presets, alerts, chime, volume, collections) match README, PRIVACY and STORE; running rows, laps and the loaded collection stay local as stated. Opt-out leaving the account copy is shared `sync-core` behaviour, covered by `tools/storage.test.mjs`. Notification and audio wording is conditional ("may", "when enabled"), consistent with AUD-048.
 
 <a id="aud-051"></a>
 
