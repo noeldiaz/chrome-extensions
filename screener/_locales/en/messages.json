@@ -186,5 +186,6 @@
 
   "saved": { "message": "Saved." },
   "savedInsecure": { "message": "Saved — note: http sends your token in cleartext. Use https in production." },
-  "enterValidUrl": { "message": "Enter a valid HTTPS URL." }
+  "enterValidUrl": { "message": "Enter a valid HTTPS URL." },
+  "tokenReenter": { "message": "Your ticket token no longer syncs between devices. Enter it again on this device." }
 }

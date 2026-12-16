@@ -463,6 +463,35 @@ async function media() {
   );
 }
 export async function more(page) {
+  // Product call 3/5 (2026-12-15): a legacy synced token is removed once sync
+  // is on; Options asks for it again only when this device has none.
+  const endpoint = "https://tickets.test";
+  for (const [local, sync, notice] of [
+    [{ syncEnabled: true }, { endpoint, token: "old" }, true],
+    [{ syncEnabled: true, token: "mine", tokenEndpoint: endpoint }, { endpoint, token: "old" }, false],
+    [{ syncEnabled: true }, { endpoint }, false],
+    [{ syncEnabled: false, endpoint }, { token: "old" }, false],
+  ])
+    await page(
+      "options.html",
+      (p) =>
+        p.evaluate(async ([notice, off]) => {
+          await qa.wait(40);
+          qa.check(off ? fixture.seed.sync.token === "old" : !("token" in fixture.seed.sync), "legacy token removed only with sync on");
+          qa.check(qa.el("#status").textContent.includes("again") === notice, "re-enter notice " + notice);
+          if (!notice) return;
+          await qa.input("#token", "fresh");
+          await qa.click("#save");
+          qa.check(!fixture.seed.local.tokenNotice, "notice cleared by saving a token");
+        }, [notice, !local.syncEnabled]),
+      { local, sync },
+    );
+  await page(
+    "options.html",
+    (p) => p.evaluate(() => qa.check(fixture.seed.sync.token === "old" && qa.el("#endpoint").value, "failed cleanup keeps Options usable")),
+    { local: { syncEnabled: true }, sync: { endpoint, token: "old" } },
+    () => (fixture.fail.remove = true),
+  );
   await page("popup.html", async (p) =>
     p.evaluate(async () => {
       (await import("./build-config.js")).FEATURES.fullscreenCapture = false;

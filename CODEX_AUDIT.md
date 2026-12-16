@@ -16,7 +16,15 @@ All 36 follow-up recommendations were approved. Of these, 33 are applied locally
 
 **Rollout order.** Check migrations, interruption, recovery and mixed-version sync in isolated profiles with synthetic records first. Keep the previous build and a verified profile copy. Check the three items above before distributing the affected targets. Test Screener against an authorized staging service that honors the retry key. Confirm physical capture, audio, notifications, assistive technology and delayed worker wake on supported systems. Release each product separately only after its checks pass. Stop on lost data, stale schedules, mismatched images or unintended disclosure. Recover from a tested profile copy without replaying old tab IDs, tokens, captures or submissions.
 
-**Behavior worth reviewing.** Device restore switches sync off after confirmation. Optional private backups are plaintext. Legacy cloud credentials remain in the account and Screener ignores them. HTTPS is required even for local ticket endpoints. Re-enter a token on the device if needed. Older Refresher schedules require explicit reconnection. Failed edits retained in open views can be lost on close.
+**Behavior worth reviewing — decided 2026-12-15.**
+
+- Device restore switches sync off after confirmation — kept.
+- Optional private backups are plaintext — kept (opt-in, labelled private; no passphrase to lose).
+- Legacy synced Screener token — now deleted from the account once sync is on (`screener/sync.js` `dropLegacyToken`).
+- HTTPS required even for local ticket endpoints — kept (local Herd sites serve HTTPS).
+- Re-enter a token on the device — Options now says so once when the legacy token was removed and this device has none.
+- Older Refresher schedules require explicit reconnection — kept (auto-rebinding could reload the wrong tab).
+- Failed edits retained in open views can be lost on close — kept (failures are announced with retry; popups cannot block closing).
 
 ### Current coverage and package checks
 

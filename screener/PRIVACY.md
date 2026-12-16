@@ -10,6 +10,6 @@ Submit sends the annotated screenshot, entered title and optional description to
 
 ## Storage and access
 
-Only the endpoint URL can roam through optional browser sync. Keep secrets out of the URL. Theme and new tokens stay on this device. Older versions may have stored a token in browser sync. This version ignores those tokens. Review old account data and re-enter credentials locally. Turning off sync leaves existing account data intact. Backup files exclude tokens and captures but can include the endpoint URL. Clear a token by emptying its field and saving.
+Only the endpoint URL can roam through optional browser sync. Keep secrets out of the URL. Theme and new tokens stay on this device. Older versions may have stored a token in browser sync. With sync on, this version deletes that old account copy and asks you to enter the token again on each device that needs it. Turning off sync leaves existing account data intact. Backup files exclude tokens and captures but can include the endpoint URL. Clear a token by emptying its field and saving.
 
 Active-tab access and scripting support selection, measurement and page capture. Clipboard and downloads handle explicit exports. Chromium offscreen access supports screen capture. Alarms help expire abandoned captures. The browser may request access to the selected HTTPS host when you submit. Review granted hosts in browser extension settings.

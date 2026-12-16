@@ -2,7 +2,7 @@ import { chooseSettings } from "./sync-core.js";
 import { loadTheme, wireTheme } from "./theme.js";
 import { localize, t } from "./i18n.js";
 import { secureEndpoint } from "./lib.js";
-import { ticketSettings, syncSet, isSyncOn, setSyncEnabled } from "./sync.js";
+import { ticketSettings, syncSet, isSyncOn, setSyncEnabled, dropLegacyToken } from "./sync.js";
 import { downloadBackup, reviewRestore, readBackup, restoreBackup, recoverBackup } from "./backup.js";
 import { confirmDialog } from "./dialog.js";
 
@@ -39,6 +39,7 @@ async function save() {
     } else {
       await chrome.storage.local.set({ endpoint, token, tokenEndpoint: endpoint });
     }
+    if (token) await chrome.storage.local.remove("tokenNotice");
     flash(t("saved"));
   } catch {
     flash("Could not save ticket settings. Check sync and retry.", false);
@@ -46,9 +47,12 @@ async function save() {
 }
 
 async function load() {
+  await dropLegacyToken().catch(() => {});
   const { endpoint, token } = await ticketSettings();
   endpointEl.value = endpoint;
   tokenEl.value = token;
+  const { tokenNotice } = await chrome.storage.local.get({ tokenNotice: false });
+  if (tokenNotice && !token) flash(t("tokenReenter"), false);
 }
 
 // Sync across devices (opt-in). Toggling migrates the synced data, then we
