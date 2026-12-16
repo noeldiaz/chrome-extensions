@@ -191,5 +191,12 @@
   "gradStopAria": {
     "message": "Color stop $n$",
     "placeholders": { "n": { "content": "$1" } }
-  }
+  },
+  "favRetry": {"message": "Retry"},
+  "favNameNotSaved": {"message": "Name not saved. Check for changes or storage limits, then retry."},
+  "favFull": {"message": "100 favorites saved. Remove a color before adding another."},
+  "favNotSaved": {"message": "Favorite not saved. Check storage and retry."},
+  "favNotRemoved": {"message": "Could not remove favorite. Retry after checking storage."},
+  "favImportExceeds": {"message": "Import exceeds 100 favorites by $count$. No changes made.", "placeholders": {"count": {"content": "$1"}}},
+  "favImportTooMany": {"message": "More than 100 distinct colors. Reduce the file and retry."}
 }

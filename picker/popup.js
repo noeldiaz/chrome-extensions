@@ -639,7 +639,8 @@ function renderFavs() {
       name.value = drafts.get(f.hex) ?? f.name;
       const retry = document.createElement("button");
       retry.type = "button";
-      retry.textContent = "Retry";
+      retry.textContent = t("favRetry");
+      retry.setAttribute("aria-label", `${t("favRetry")} ${fmtHex(f.hex)}`);
       retry.hidden = !drafts.has(f.hex);
       retry.onclick = () => name.dispatchEvent(new Event("change"));
       name.placeholder = fmtHex(f.hex);
@@ -662,7 +663,7 @@ function renderFavs() {
         } catch {
           drafts.set(f.hex, value);
           retry.hidden = false;
-          favNotice.textContent = "Name not saved. Check for changes or storage limits, then retry.";
+          favNotice.textContent = t("favNameNotSaved");
           name.value = value;
           name.setAttribute("aria-invalid", "true");
         }
@@ -690,7 +691,7 @@ async function toggleFav() {
   try {
     await saveFavs(list => mergeFavorites(list, [entry]));
   } catch (e) {
-    favNotice.textContent = e instanceof RangeError ? "100 favorites saved. Remove a color before adding another." : "Favorite not saved. Check storage and retry.";
+    favNotice.textContent = t(e instanceof RangeError ? "favFull" : "favNotSaved");
     updateStar();
   }
 }
@@ -708,7 +709,7 @@ async function removeFav(hex) {
     const controls = els.favList.querySelectorAll("input");
     (controls[Math.min(index, controls.length - 1)] || els.fav).focus();
   } catch {
-    favNotice.textContent = "Could not remove favorite. Retry after checking storage.";
+    favNotice.textContent = t("favNotRemoved");
     updateStar();
   }
 }
@@ -734,7 +735,7 @@ async function importFavs(file) {
     const duplicates = data.length - additions.length;
     const excess = additions.length + favorites.length - 100;
     if (excess > 0) {
-      favNotice.textContent = "Import exceeds 100 favorites by " + excess + ". No changes made.";
+      favNotice.textContent = t("favImportExceeds", String(excess));
       return;
     }
     if (duplicates && !await confirmDialog({ title: "Review favorites",
@@ -748,7 +749,7 @@ async function importFavs(file) {
     });
     favNotice.textContent = t("favImported", String(added));
   } catch (e) {
-    if (e instanceof RangeError && e.message === "100") favNotice.textContent = "More than 100 distinct colors. Reduce the file and retry.";
+    if (e instanceof RangeError && e.message === "100") favNotice.textContent = t("favImportTooMany");
     else flash(t("errImport", String(e?.message || e)));
   }
 }

@@ -40,6 +40,9 @@ export async function optionsPage(p) {
 export async function popup(p) {
   await p.evaluate(async () => {
     const { click, input, all, el, wait, file, check, confirm } = qa;
+    // AUD-030: one tab stop in the strip from the first render, and after a switch.
+    const stops = () => all("[role=tab]").filter((b) => b.tabIndex === 0).map((b) => b.id);
+    check(stops().join() === "tab-color", "one tab stop on open " + stops());
     await click("#recent > button");
     check(fixture.seed.local.optionsTab === "recent", "more colors");
     await click("#recent button");
@@ -55,6 +58,30 @@ export async function popup(p) {
       await click(selector);
       check(fixture.clips.at(-1)?.length, "clipboard");
     }
+    // AUD-028: a write that settles after the color changed copies the value
+    // that was requested and marks the chip once.
+    const pending = [];
+    const writeText = navigator.clipboard.writeText;
+    navigator.clipboard.writeText = (text) =>
+      new Promise((done) => pending.push(() => done(fixture.clips.push(text))));
+    const chip = el("#values button");
+    navigator.clipboard.writeText = writeText;
+    await click(chip);
+    const requested = fixture.clips.at(-1);
+    navigator.clipboard.writeText = (text) =>
+      new Promise((done) => pending.push(() => done(fixture.clips.push(text))));
+    const copies = fixture.clips.length;
+    await wait(1300);
+    await click(chip);
+    check(!chip.classList.contains("is-copied"), "no mark before the write settles");
+    await input("#native", el("#native").value === "#123456" ? "#654321" : "#123456");
+    for (const settle of pending) settle();
+    await wait();
+    check(
+      fixture.clips.length === copies + 1 && fixture.clips.at(-1) === requested && chip.classList.contains("is-copied"),
+      "late write keeps requested value",
+    );
+    navigator.clipboard.writeText = writeText;
     for (const selector of ["#ramp button", "#harmonies button", "#cvd button", "#favList button"])
       await click(selector);
     const field = el("#favList input");
@@ -119,10 +146,36 @@ export async function popup(p) {
         k,
       );
     await click("#tab-page");
+    check(stops().join() === "tab-page" && el("#tab-page").getAttribute("aria-selected") === "true", "roving stop follows selection");
+    check(["#panel-color", "#panel-tools"].every((id) => el(id).classList.contains("hidden")), "hidden panels out of reach");
     check(!all("#pageColors button").length, "wait for explicit scan");
     await click("#scanPage");
     await wait(80);
     check(all("#pageColors button").length > 0 && all("#pageColors button").length <= 30, "sample cap");
+    // AUD-029: each style class is sampled or skipped as labelled. OKLCH is
+    // checked against the independent oklchToRgb maths in lib.js.
+    {
+      const { oklchToRgb, rgbToHex } = await import("./lib.js");
+      const box = document.createElement("div");
+      const make = (css) =>
+        box.append(...Array.from({ length: 400 }, () => Object.assign(document.createElement("i"), { style: css })));
+      make("color:oklch(70% 0.15 30)");
+      make("color:rgb(1, 2, 3)");
+      make("color:rgb(1, 2, 3);background-color:rgba(9, 9, 9, 0.2)");
+      make("color:#0a0b0c;display:none");
+      make("color:#0d0e0f;visibility:hidden");
+      make("color:rgb(1, 2, 3);border:0 solid #102030");
+      make("color:rgb(1, 2, 3);border:1px solid #405060");
+      document.body.prepend(box);
+      await click("#scanPage");
+      await wait(80);
+      const seen = all("#pageColors button").map((b) => b.getAttribute("aria-label").toLowerCase());
+      box.remove();
+      const ref = rgbToHex(oklchToRgb(0.7, 0.15, 30)).toLowerCase();
+      check(seen.includes("#010203") && seen.includes("#405060"), "sRGB and visible border sampled");
+      check(seen.some((h) => [0, 1, 2].every((k) => Math.abs(parseInt(h.slice(1 + 2 * k, 3 + 2 * k), 16) - parseInt(ref.slice(1 + 2 * k, 3 + 2 * k), 16)) <= 1)), "OKLCH matches reference " + ref + " " + seen);
+      check(!["#090909", "#0a0b0c", "#0d0e0f", "#102030"].some((h) => seen.includes(h)), "transparent, hidden and zero-width skipped");
+    }
     await click("#pageColors button");
     await click("#tab-page");
     fixture.fail.query = true;

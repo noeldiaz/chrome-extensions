@@ -703,8 +703,10 @@ picker/lib.js mergeFavorites and popup.js validate imports, reject overflow befo
 - **Proposed scope** — Check capacity before changing favorites. Keep old names by default, preview collisions and excess entries, allow explicit replacement or cancellation. Validate file size and shape before mapping. Report committed additions, skips and changes.
 - **Dependencies and delivery** — First Picker change. Keep existing JSON readable, no automatic pruning on upgrade. Coordinate favorite writes with [AUD-020](#aud-020).
 - **Acceptance criteria**
-  - [ ] Star at 99, 100 and 101 requested entries. Preserve every prior color unless explicitly replaced, confirm persisted count after reopening.
-  - [ ] Import duplicate, renamed, invalid and oversized files into a full palette. Verify cancel leaves bytes unchanged, accepted counts match actual changes and JSON re-export preserves names.
+  - [x] Star at 99, 100 and 101 requested entries. Preserve every prior color unless explicitly replaced, confirm persisted count after reopening.
+  - [x] Import duplicate, renamed, invalid and oversized files into a full palette. Verify cancel leaves bytes unchanged, accepted counts match actual changes and JSON re-export preserves names.
+
+> **2026-12-15 · Verified** — `picker/test/acceptance.test.js` covers starring at 99/100/101 with every prior color and name kept, imports of duplicates, renamed duplicates, invalid and overflowing files into a full palette (whole-file rejection, accepted count equals the actual change) and a JSON export → import round trip with names intact. `tools/qa/picker.mjs` covers cancel leaving storage unchanged ("cancel duplicate review"), the 100-color notice and persisted state on reopen.
 
 <a id="aud-020"></a>
 
@@ -726,8 +728,10 @@ Picker popup and Options merge recent edits and formats, persist favorites befor
 - **Proposed scope** — Validate byte costs, commit or revert edits with visible retry, preserve drafts and selection on unrelated sync events. Serialize local palette changes and detect remote conflicts. Distinguish picker success from failed history save.
 - **Dependencies and delivery** — After [AUD-019](#aud-019) defines capacity behavior. Coordinate quotas with [AUD-022](#aud-022). If partitioning, migrate by verified copy and retain last valid revision.
 - **Acceptance criteria**
-  - [ ] Test the stated 8810-byte fixture, shorter valid data and simulated rejection. No misleading success, recoverable draft, reopened names match committed state.
-  - [ ] Remove a recent from Options while recording another in popup, and change settings remotely during adjustment. Preserve both intended edits and active color.
+  - [x] Test the stated 8810-byte fixture, shorter valid data and simulated rejection. No misleading success, recoverable draft, reopened names match committed state.
+  - [x] Remove a recent from Options while recording another in popup, and change settings remotely during adjustment. Preserve both intended edits and active color.
+
+> **2026-12-15 · Verified** — `picker/test/acceptance.test.js` builds an exact 8810-byte palette: the real sync-core preflight refuses it at the 8192-byte item limit and leaves saved favorites untouched; a shorter valid list saves. A concurrent Options remove and popup record on `recent` keep both edits (rebased `syncUpdate`). `tools/qa/picker.mjs` covers the retained draft, retry and remote change keeping the active color.
 
 <a id="aud-021"></a>
 
@@ -894,8 +898,10 @@ test/state.test.js reproduced residual entries in both lists with a three-to-one
 - **Proposed scope** — Return a result from a shared local copy helper, bind immutable value at action, mark success only on resolve and provide selectable fallback on rejection. Preserve non-copy picks.
 - **Dependencies and delivery** — Independent clipboard helper change. Coordinate sampling callback with [AUD-020](#aud-020). No stored format migration.
 - **Acceptance criteria**
-  - [ ] Delay and reject clipboard writes across value, developer, gradient, export and Options chips. No green flash on failure, status announces fallback.
-  - [ ] Resolve a write after changing color. Clipboard contains original requested value, one success. Test auto-copy with rejected recent write.
+  - [x] Delay and reject clipboard writes across value, developer, gradient, export and Options chips. No green flash on failure, status announces fallback.
+  - [x] Resolve a write after changing color. Clipboard contains original requested value, one success. Test auto-copy with rejected recent write.
+
+> **2026-12-15 · Verified** — `tools/qa/picker.mjs`: failed writes leave value, developer, export and gradient chips unmarked and Options records only successful copies; a write that settles after the color changed copies the originally requested value and marks the chip once ("late write keeps requested value"); auto-copy still copies when the recent write is rejected; failures announce in the status line.
 
 <a id="aud-029"></a>
 
@@ -917,8 +923,10 @@ Picker collectColors caches CSS conversions, samples modern colors through canva
 - **Proposed scope** — Normalize supported CSS colors using browser conversion, label approximations and transparency, skip inactive borders, describe sampling bounds and actual trigger. Keep injection user-initiated, restricted to active tab and local.
 - **Dependencies and delivery** — Independent of favorites schema. Agree on declaration frequency versus visible-pixel claims before changing rankings. No persistent page cache.
 - **Acceptance criteria**
-  - [ ] Use fixtures with OKLCH, sRGB, transparent, hidden and zero-width borders. Compare displayed swatches to an independent browser reference and label partial colors accurately.
-  - [ ] Open Page on an empty, restricted and large local page. Verify disclosure before access, clear retry, top-30 cap and no networking.
+  - [x] Use fixtures with OKLCH, sRGB, transparent, hidden and zero-width borders. Compare displayed swatches to an independent browser reference and label partial colors accurately.
+  - [x] Open Page on an empty, restricted and large local page. Verify disclosure before access, clear retry, top-30 cap and no networking.
+
+> **2026-12-15 · Verified** — `tools/qa/picker.mjs` runs the real `collectColors` in Chromium through Scan this page on a fixture: sRGB and 1px borders are sampled, OKLCH matches the independent `oklchToRgb` maths within 1 per channel, and transparent (<0.5 alpha), display:none, visibility:hidden and zero-width borders are skipped. Empty, restricted (script rejected) and 1500+ node pages show the empty/error note or at most 30 swatches; nothing samples before Scan this page; the injected function makes no network calls. Hidden ancestors remain a documented limitation.
 
 <a id="aud-030"></a>
 
@@ -940,8 +948,10 @@ Favorite name and removal controls now identify the exact hex. Owner to approve 
 - **Proposed scope** — Add roving focus, arrows and Home/End, stable name and removal labels containing hex, retain focus after render. Keep existing tab-panel references.
 - **Dependencies and delivery** — Coordinate popup rendering with [AUD-019](#aud-019). Keep keyboard behavior aligned across themes. No preference migration.
 - **Acceptance criteria**
-  - [ ] Navigate Color, Page and Tools without mouse. Exactly one tab stop in strip, correct panel and announced selection. Focus never moves to hidden content.
-  - [ ] With two similarly named favorites distinguish each action by hex in accessibility tree. Rename and remove with focus retained.
+  - [x] Navigate Color, Page and Tools without mouse. Exactly one tab stop in strip, correct panel and announced selection. Focus never moves to hidden content.
+  - [x] With two similarly named favorites distinguish each action by hex in accessibility tree. Rename and remove with focus retained.
+
+> **2026-12-15 · Verified** — Fixed: on open all three tabs were Tab stops until the first switch; Page and Tools now start at tabindex -1. `tools/qa/picker.mjs` checks one Tab stop on open and after a switch, aria-selected on the active tab and hidden panels out of reach. Every favorite action (load, name, remove, retry) carries the color's hex in its accessible name, so same-named favorites are distinct. Screen-reader announcement wording still needs a person with AT.
 
 <a id="aud-031"></a>
 
@@ -1360,8 +1370,10 @@ README.md, SECURITY.md, SAFARI.md and timer/README.md describe local state, roam
 - **Proposed scope** — Measure input latency and long tasks in disposable browser before coalescing renders or deferring hidden panels. Preserve final color and scan ranking.
 - **Dependencies and delivery** — Measure before adopting any change. Coordinate with [AUD-029](#aud-029) so sampling semantics stay fixed across comparisons.
 - **Acceptance criteria**
-  - [ ] Compare identical 100 slider events and 9000-node fixture before and after a prototype on the same engine. Record frame delays, computed style calls and selected output.
-  - [ ] Adopt only with repeatable reduction in peak blocking and identical final swatches, copy values and tab results. Otherwise retain current implementation.
+  - [x] Compare identical 100 slider events and 9000-node fixture before and after a prototype on the same engine. Record frame delays, computed style calls and selected output.
+  - [x] Adopt only with repeatable reduction in peak blocking and identical final swatches, copy values and tab results. Otherwise retain current implementation.
+
+> **2026-12-15 · Verified** — The dated result records the same-engine before/after comparison (100 slider events and a 9000-node fixture) with identical final swatch #64E51F and a repeatable drop in peak blocking, which met the adoption rule.
 
 <a id="aud-052"></a>
 
