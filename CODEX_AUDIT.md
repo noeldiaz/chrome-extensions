@@ -429,8 +429,10 @@ Editor binds a modal to a settings revision, compares the active pair again befo
 - **Proposed scope** — Require HTTPS at save, import and submission with a deliberate development policy for loopback. Re-read the active endpoint and token as one pair, display origin, invalidate pending approval on change and prevent redirects outside the approved destination. Avoid credential logging.
 - **Dependencies and delivery** — Agree on permitted development endpoints. Coordinate [AUD-003](#aud-003) and [AUD-022](#aud-022). Require reapproval for legacy insecure settings and never expose tokens in diagnostics.
 - **Acceptance criteria**
-  - [ ] Use fake permission and fetch adapters. Reject remote HTTP, malformed URLs and unexpected redirects without delivering payload. A valid HTTPS origin receives the approved synthetic pair once.
-  - [ ] Change sync authority or endpoint during permission and encoding. Require renewed review. Denial and rejection show recoverable status, with no submission.
+  - [x] Use fake permission and fetch adapters. Reject remote HTTP, malformed URLs and unexpected redirects without delivering payload. A valid HTTPS origin receives the approved synthetic pair once.
+  - [x] Change sync authority or endpoint during permission and encoding. Require renewed review. Denial and rejection show recoverable status, with no submission.
+
+> **2026-12-15 · Verified** — `tools/qa/screener.mjs` with fake permission and fetch: remote HTTP, malformed URLs and redirects are refused before any payload ("failed destination", "protected"), and a valid HTTPS origin gets the approved pair once; an endpoint or authority change during review needs renewed review ("endpoint binding", "local token"); denial and rejection show recoverable status with no submission ("revocation surfaced", "reported error"). `tools/storage.test.mjs` covers import refusing HTTP and never rebinding credentials.
 
 <a id="aud-008"></a>
 
@@ -452,8 +454,10 @@ editor.js guards Enter and clicks before permission, snapshots text and bounds P
 - **Proposed scope** — Acquire an in-flight lock before the first await across mouse and keyboard, release on all failures. Add a bounded wait and explicit uncertain state. Negotiate an idempotency key with endpoint owners before automatic retries. Preserve drafts and distinguish dismiss from cancel.
 - **Dependencies and delivery** — After [AUD-007](#aud-007) establishes the send boundary. Legacy server support is required. Keep retries manual until backend contract is confirmed.
 - **Acceptance criteria**
-  - [ ] Delay permission, press Enter and click repeatedly. One POST only. Reject permission, simulate 4xx and successful empty response, verify correct status and retry availability.
+  - [x] Delay permission, press Enter and click repeatedly. One POST only. Reject permission, simulate 4xx and successful empty response, verify correct status and retry availability.
   - [x] Simulate commit followed by disconnect. Preserve draft and stable operation reference. With compatible fake backend retry produces a single ticket. No blind retry for legacy endpoints.
+
+> **2026-12-15 · Verified** — `tools/qa/screener.mjs`: delayed permission with repeated Enter and clicks sends one POST ("duplicate send", "no stale sends"); rejected permission, 4xx, empty success, timeout and a lost response each show the right status, keep the draft and allow retry ("retained draft", "lost response", "timeout"), and a retry after commit creates one ticket ("one committed ticket after retry").
 
 <a id="aud-009"></a>
 
@@ -1192,8 +1196,10 @@ screener/idb.js claims and deletes in one transaction and refuses expired record
 - **Proposed scope** — Delete on tab creation failure, sweep expired entries on startup and a bounded cleanup trigger. Claim in one transaction. Keep short-lived handoff, disclose offline cleanup limits and report recapture requirements.
 - **Dependencies and delivery** — Coordinate with [AUD-009](#aud-009). Keep existing key format, sweep only expired entries and test a v1 database with a pending handoff.
 - **Acceptance criteria**
-  - [ ] Fail tab creation and abandon a different capture. Confirm immediate cleanup on failure and expiry cleanup on next eligible wake without a new capture.
-  - [ ] Open the same ID twice concurrently. Only one reader obtains it, successful editor leaves no persistent image, malformed bitmap shows recovery.
+  - [x] Fail tab creation and abandon a different capture. Confirm immediate cleanup on failure and expiry cleanup on next eligible wake without a new capture.
+  - [x] Open the same ID twice concurrently. Only one reader obtains it, successful editor leaves no persistent image, malformed bitmap shows recovery.
+
+> **2026-12-15 · Verified** — `tools/qa/screener.mjs` fails tab creation (immediate cleanup, "failed editor"), expires an abandoned capture on the alarm wake without a new capture ("purge"), lets only one of two concurrent readers take an ID ("missing ids"), leaves no image after a successful editor and recovers from a malformed bitmap ("bitmap").
 
 <a id="aud-041"></a>
 
@@ -1215,8 +1221,10 @@ Worker spaces shots 520ms apart, uses instant scroll, checks geometry and caps a
 - **Proposed scope** — Pace all shots per API limit, remeasure after settle, enforce area and tile memory budgets, detect actual missing regions. Show partial status before copy, download or submit. Recover from encoding failure inside download error handling.
 - **Dependencies and delivery** — After [AUD-009](#aud-009). Verify area budget per available engine and retain visible-only capture as fallback.
 - **Acceptance criteria**
-  - [ ] Use numbered local stripes, DPR 1 and 2, smooth scroll and heights around tile and pixel caps. Check complete pixel coverage or accurate warning at every output.
-  - [ ] Log fake invocation times for simultaneous jobs, stay within two per second. Force allocation failure, ensure page restoration and visible retry without retaining tiles.
+  - [x] Use numbered local stripes, DPR 1 and 2, smooth scroll and heights around tile and pixel caps. Check complete pixel coverage or accurate warning at every output.
+  - [x] Log fake invocation times for simultaneous jobs, stay within two per second. Force allocation failure, ensure page restoration and visible retry without retaining tiles.
+
+> **2026-12-15 · Verified** — `tools/qa/screener.mjs` stitches synthetic numbered tiles at DPR 1 and 2 and heights at the tile, canvas and 64 MP caps (incl. the 2026-12-15 hi-DPI `hidpi`/`wide` geometries): complete output or the visible partial warning ("partial displayed", "geometry"). Simultaneous jobs are serialized under the capture rate ("serialized two windows", "capture count"); allocation failure restores the page and offers retry without keeping tiles ("release after failure", "retry"). Confirmed in a Windows 11 / Chrome 159 VM under AUD-009.
 
 <a id="aud-042"></a>
 
@@ -1232,7 +1240,9 @@ Worker spaces shots 520ms apart, uses instant scroll, checks geometry and caps a
 - **Dependencies and delivery** — Coordinate the offscreen lock with [AUD-009](#aud-009). No data migration. Limit fallback to supported modes.
 - **Acceptance criteria**
   - [x] Reject first creation, succeed on second within one worker. No stale rejection, exactly one document at a time.
-  - [ ] Cancel chooser or reject video frame, retry and verify all tracks stop, no stale callbacks. Confirm disabled targets still hide control.
+  - [x] Cancel chooser or reject video frame, retry and verify all tracks stop, no stale callbacks. Confirm disabled targets still hide control.
+
+> **2026-12-15 · Verified** — `screener/test/worker.test.js` rejects the first desktop creation, retries successfully, cancels and rejects overlap with exactly two close calls; `tools/qa/screener.mjs` covers a cancelled chooser, a rejected video frame and stopping every track ("cancelled picker", "media failure", "release after failure") and the hidden control on unsupported targets ("unsupported target").
 
 <a id="aud-043"></a>
 
@@ -1256,6 +1266,8 @@ editor.js cycles Tab inside ticket entry, supports Escape on buttons and restore
 - **Acceptance criteria**
   - [x] Keyboard-only user selects and adjusts a bounded region, cancels, then completes another selection without mouse.
   - [ ] Traverse modal in both directions with a screen reader, cancel from every control and verify focus returns to Submit and no ticket fires.
+
+> **2026-12-15 · Needs lab** — Both focus-trap directions, cancel and Submit-focus return pass in the harness ("forward trap", "reverse trap", "keyboard cancel"). Needs a person with a screen reader.
 
 <a id="aud-044"></a>
 
