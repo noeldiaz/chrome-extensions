@@ -14,7 +14,7 @@ import {
 } from "./lib.js";
 import { localize, t } from "./i18n.js";
 import {
-  addLogo, resolveLogo, logoHash,
+  addLogo, resolveLogo, logoHash, canonical,
   getLogos,
   deleteLogo,
   addHistory,
@@ -538,7 +538,7 @@ async function persistPreset(id, entry, changeDefault = false) {
     if (entry?.config.logoId != null && logo) entry.config.logoHash = await logoHash(logo);
     const saved = await syncUpdate({ presets: [], defaultPresetId: null }, current => {
       const existing = current.presets.find(p => p.id === id);
-      if (JSON.stringify(previous) !== JSON.stringify(existing)) throw Error("conflict");
+      if (canonical(previous) !== canonical(existing)) throw Error("conflict");
       if (changeDefault) {
         if (oldDefault !== current.defaultPresetId || !existing) throw Error("conflict");
         return { defaultPresetId: changeDefault === "set" ? id : null };

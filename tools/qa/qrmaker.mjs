@@ -704,6 +704,16 @@ async function editor() {
   await until(() => fixture.seed.local.presets?.length, "preset saved");
   const preset = fixture.seed.local.presets[0];
   check(preset.config.logoHash.length === 64, "logo hash");
+  // Real Chrome storage returns keys sorted; a fresh preset must still accept
+  // a default toggle in the same session (found in a real-profile run 2026-12-15).
+  const sortKeys = (v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])]))
+      : v;
+  fixture.seed.local.presets = fixture.seed.local.presets.map(sortKeys);
+  await input("#presetDefault", true, "change");
+  check(fixture.seed.local.defaultPresetId === preset.id && !el("#saveNotice").textContent, "sorted storage is not a conflict");
+  await input("#presetDefault", false, "change");
   await click("#presetSave");
   for (const on of [true, false, true]) await input("#presetDefault", on, "change");
   await input("#presetSelect", "", "change");

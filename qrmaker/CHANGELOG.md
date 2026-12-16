@@ -8,6 +8,7 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Setting a new preset as default, saving or deleting it in the same editor session no longer reports "Preset changed elsewhere" (stored keys come back sorted).
 - Sensitive payloads (Wi-Fi passwords, contacts, credentials) skip incidental history; explicit save asks first.
 - Saves wait for the IndexedDB commit; deleted history is never recreated, Save as new is explicit.
 - Map coordinates must be complete and in range; scans have one active owner and page-scan results are correlated one-to-one.

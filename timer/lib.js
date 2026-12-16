@@ -157,13 +157,21 @@ export function removeRow(rows, id) {
     ? { ...row, linkedNext: false } : row).filter(row => row.id !== id);
 }
 
+// Chrome storage returns object keys sorted, so compare values, not key order.
+export function canonical(value) {
+  return JSON.stringify(value ?? null, (_, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v);
+}
+
 export function mergeCollections(before, proposed, latest) {
   const byName = list => new Map(list.map(entry => [entry.name, entry]));
   const old = byName(before), next = byName(proposed), result = byName(latest);
   for (const name of new Set([...old.keys(), ...next.keys()])) {
-    const original = JSON.stringify(old.get(name));
-    if (original === JSON.stringify(next.get(name))) continue;
-    if (original !== JSON.stringify(result.get(name))) throw Error("Collection changed");
+    const original = canonical(old.get(name));
+    if (original === canonical(next.get(name))) continue;
+    if (original !== canonical(result.get(name))) throw Error("Collection changed");
     if (next.has(name)) result.set(name, next.get(name));
     else result.delete(name);
   }

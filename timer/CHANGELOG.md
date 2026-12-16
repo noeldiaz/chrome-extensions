@@ -8,6 +8,7 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Collection conflict checks compare values, not key order, so storage that returns keys sorted cannot raise a false "Collection changed".
 - Countdown transitions are serialized and stale completions rejected; scheduling is confirmed before promising background completion.
 - Snoozes are tied to their deadline with a capacity warning; links survive reordering and removal.
 - Prompts contain focus (F no longer toggles fullscreen behind them) and chains can be reordered from the keyboard; sound failures are reported.

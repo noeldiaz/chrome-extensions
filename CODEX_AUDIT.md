@@ -717,9 +717,9 @@ Preset saves include SHA-256 of selected logo and editor/popup resolve by actual
 - **Dependencies and delivery** — Choose a stable local identity strategy with [AUD-034](#aud-034). Migrate existing IDs only on confirmed mappings, otherwise require reselection.
 - **Acceptance criteria**
   - [x] Create different first logos on A and B then sync A’s preset. B must show missing or verified corresponding logo, never its unrelated first image.
-  - [ ] Remove a logo or unset default with popup open. No residual image. Reopen a legacy local preset and verify deliberate remapping survives restart.
+  - [x] Remove a logo or unset default with popup open. No residual image. Reopen a legacy local preset and verify deliberate remapping survives restart.
 
-> **2026-12-15 · Needs lab** — Missing, conflicting and matching logo digests pass in the harness. Removing a logo while a popup is open in another context, and remapping that survives a browser restart, need a real profile.
+> **2026-12-15 · Verified** — `tools/qa/qrmaker-profile.mjs` on the packaged build in a real Chromium profile: deleting the default preset's logo in the editor makes an open popup drop the image and show the warning; unsetting the default clears both; a legacy local preset (id only, sync off) resolves, is deliberately remapped to a new logo, and the remap survives a full browser restart with no warning. This run found that toggling Default on a preset created in the same session reported a false conflict (Chrome returns stored keys sorted, the check compared `JSON.stringify` order); fixed with a key-order-insensitive `canonical` comparison in `editor.js`, `idb.js` history dedup and Timer's `mergeCollections`.
 
 <a id="aud-019"></a>
 
@@ -1083,9 +1083,9 @@ Editor merges latest presets under lock, rejects same-ID collisions and retains 
 - **Dependencies and delivery** — Coordinate preset identity with [AUD-018](#aud-018) and backup compatibility with [AUD-002](#aud-002). Stage any key migration using a verified copy.
 - **Acceptance criteria**
   - [x] Force transaction abort after add request success, then retry. No phantom logo. Reject oversized sync write, keep changes editable with clear recovery.
-  - [ ] Save from two editors, reload and verify both disjoint changes, default identity and old-schema compatibility.
+  - [x] Save from two editors, reload and verify both disjoint changes, default identity and old-schema compatibility.
 
-> **2026-12-15 · Needs lab** — Needs two real editors signed in to one account.
+> **2026-12-15 · Verified** — `tools/qa/qrmaker-profile.mjs`: two editor tabs in one real profile save disjoint presets (both kept after reload), the default survives the other editor's saves, a stale default toggle is refused with "Preset changed elsewhere" instead of overwriting, and an old-schema preset (partial config, no logo fields) loads and re-saves. A second signed-in device was not used; both tabs share the same storage path a synced account would.
 
 > **2026-12-15 · Verified** — `tools/qa/qrmaker.mjs`: an aborted logo transaction leaves no phantom logo and the upload stays retryable ("transaction rollback", "logos"); a rejected preset write keeps the design editable and retries to a saved preset with its content-hash logo ("preset saved", "logo hash").
 

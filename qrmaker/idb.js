@@ -24,6 +24,14 @@ function open() {
   });
 }
 
+// Chrome storage returns object keys sorted, so compare values, not key order.
+export function canonical(value) {
+  return JSON.stringify(value ?? null, (_, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v);
+}
+
 export async function logoHash(dataUrl) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(dataUrl));
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
@@ -96,9 +104,9 @@ export async function addHistory(entry) {
       let resultId = null;
       const all = store.getAll();
       all.onsuccess = () => {
-        const cfg = JSON.stringify(entry.config ?? null);
+        const cfg = canonical(entry.config);
         const dup = (all.result || []).find(
-          (e) => e.content === entry.content && JSON.stringify(e.config ?? null) === cfg,
+          (e) => e.content === entry.content && canonical(e.config) === cfg,
         );
         const rec = { ...entry, date: Date.now() };
         if (dup) {

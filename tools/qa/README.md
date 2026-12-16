@@ -40,3 +40,8 @@ The suite instruments disposable copies with Istanbul. It adds named exports for
 The tooling tests substitute external processes and work in scratch folders. Run the real packager and exercise unpacked artifacts separately before release. Coverage records code executed for these fixtures. It cannot establish correct behavior on every engine, mixed-version account, live enterprise policy or physical device.
 
 Run `node tools/qa/compatibility.mjs dist` after building all targets with Playwright Firefox and WebKit installed. It opens the packaged pages on local test origins with API doubles and checks startup, conflict cancellation, interval limits and keyboard navigation. These checks do not establish native extension support on minimum versions.
+
+## Real-profile check (QRmaker)
+
+`node build.mjs chrome qrmaker && node tools/qa/qrmaker-profile.mjs` loads the packaged QRmaker in a real Chromium profile: logo removal and default changes reach an open popup, a legacy local preset remaps and survives a browser restart, and two editors save disjoint presets without losing the default. The storage double in `fixture.mjs` keeps insertion order; real Chrome storage returns object keys sorted, so compare stored objects by value, never by `JSON.stringify` order.
+

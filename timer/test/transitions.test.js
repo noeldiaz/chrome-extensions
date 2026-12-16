@@ -16,6 +16,14 @@ test("collection updates preserve new names and detect replacement conflicts", (
   assert.throws(() => mergeCollections([a], [], [{ ...a, items: [1] }]));
 });
 
+test("a stored collection with Chrome's sorted keys is not a conflict", () => {
+  const mine = { name: "a", rows: [{ ms: 60000, label: "x", linkedNext: false }] };
+  const stored = { rows: [{ label: "x", linkedNext: false, ms: 60000 }], name: "a" };
+  const renamed = { ...mine, rows: [{ ...mine.rows[0], label: "y" }] };
+  assert.deepEqual(mergeCollections([mine], [renamed], [stored]), [renamed]);
+  assert.throws(() => mergeCollections([mine], [renamed], [{ ...stored, rows: [] }]));
+});
+
 test("worker handles competing ends, stale pages, scheduling rejection and snooze replay", async () => {
   const event = () => ({
     addListener(fn) {
