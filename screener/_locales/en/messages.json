@@ -144,7 +144,8 @@
   },
 
   "capturingFullPage": { "message": "Capturing full page…" },
-  "captureFailed": { "message": "Capture failed." },
+  "captureFailed": { "message": "Please try again." },
+  "pageChanged": { "message": "The page changed during capture. Go back to the page and try again." },
   "cantCapturePage": { "message": "Can't capture this page." },
   "selectionTooSmall": { "message": "Selection was too small." },
   "couldNotCaptureScreen": { "message": "Could not capture the screen." },

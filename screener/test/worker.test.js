@@ -43,7 +43,7 @@ test("source switch discards pixels and a failed desktop initialization is retry
   const send = (mode) =>
     new Promise((resolve) => api.runtime.onMessage.fire({ tab, mode, type: "capture" }, { id: "self" }, resolve));
   const result = await send("visible");
-  assert.equal(result.error, "captureFailed");
+  assert.equal(result.error, "pageChanged");
   assert.equal(opened, 0);
   assert.equal(api.tabs.onActivated.callbacks.size, 0);
   await send("fullscreen");

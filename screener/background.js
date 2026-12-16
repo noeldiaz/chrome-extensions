@@ -13,9 +13,15 @@ let shots = Promise.resolve();
 function fail() { throw Error(chrome.i18n.getMessage("captureFailed")); }
 
 async function checkSource(tab) {
-  const current = await chrome.tabs.get(tab.id);
-  if (jobs.get(tab.windowId)?.invalid || !current.active || current.windowId !== tab.windowId ||
-      current.pendingUrl || (current.url || "") !== tab.url) fail();
+  const current = await chrome.tabs.get(tab.id).catch(() => null);
+  if (!current || jobs.get(tab.windowId)?.invalid || !current.active || current.windowId !== tab.windowId ||
+      current.pendingUrl || (current.url || "") !== tab.url) throw Error(chrome.i18n.getMessage("pageChanged"));
+}
+
+// Once the source changed, the browser's own error (lost access, closed tab)
+// says nothing useful: report the change so the user knows to retry.
+function captureError(e, tab) {
+  return jobs.get(tab?.windowId)?.invalid ? chrome.i18n.getMessage("pageChanged") : String(e?.message || e);
 }
 
 function captureShot(tab) {
@@ -60,7 +66,9 @@ async function finalizeCapture(dataUrl, mode, tab, extra = {}) {
   await putCapture(id, { dataUrl, meta });
   try {
     if (tab) await checkSource(tab);
-    await chrome.tabs.create({ url: chrome.runtime.getURL(`editor.html?id=${id}`) });
+    // Open beside the source: a tab opening in another focused window would
+    // count as a tab switch there and abort that window's capture.
+    await chrome.tabs.create({ url: chrome.runtime.getURL(`editor.html?id=${id}`), windowId: tab?.windowId });
   } catch (err) {
     await dropCapture(id);
     throw err;
@@ -74,13 +82,13 @@ async function finalizeCapture(dataUrl, mode, tab, extra = {}) {
 }
 
 // Surface a failure the popup can't show (it closes for selection / full screen).
-async function openEditorError(message) {
-  await chrome.tabs.create({ url: chrome.runtime.getURL(`editor.html?error=${encodeURIComponent(message)}`) });
+async function openEditorError(message, windowId) {
+  await chrome.tabs.create({ url: chrome.runtime.getURL(`editor.html?error=${encodeURIComponent(message)}`), windowId });
 }
 
-async function surfaceError(e) {
-  const message = String(e?.message || e);
-  await openEditorError(message);
+async function surfaceError(e, tab) {
+  const message = captureError(e, tab);
+  await openEditorError(message, tab?.windowId);
   return { ok: false, error: message };
 }
 
@@ -311,7 +319,7 @@ async function captureVisible(tab) {
     const dataUrl = await captureShot(tab);
     return await finalizeCapture(dataUrl, "visible", tab);
   } catch (e) {
-    return { ok: false, error: String(e?.message || e) };
+    return { ok: false, error: captureError(e, tab) };
   }
 }
 
@@ -323,7 +331,7 @@ async function captureSelection(tab) {
     const cropped = await cropToSelection(shot, sel);
     return await finalizeCapture(cropped, "selection", tab);
   } catch (e) {
-    return surfaceError(e); // popup already closed for selection
+    return surfaceError(e, tab); // popup already closed for selection
   }
 }
 
@@ -375,7 +383,7 @@ async function captureFullPage(tab) {
     const stitched = await stitchTiles(tiles, m.vw, m.total, m.dpr, maxH);
     return await finalizeCapture(stitched.dataUrl, "fullpage", tab, stitched.truncated || truncated ? { truncated: true } : {});
   } catch (e) {
-    return surfaceError(e);
+    return surfaceError(e, tab);
   }
 }
 
@@ -468,5 +476,5 @@ chrome.commands.onCommand.addListener(async (command) => {
     mode: "visible",
     tab: { id: tab.id, windowId: tab.windowId, url: tab.url || "", title: tab.title || "" },
   }).catch((e) => ({ ok: false, error: String(e?.message || e) }));
-  if (!res?.ok && res?.error) await openEditorError(res.error); // no popup to show it in
+  if (!res?.ok && res?.error) await openEditorError(res.error, tab.windowId); // no popup to show it in
 });

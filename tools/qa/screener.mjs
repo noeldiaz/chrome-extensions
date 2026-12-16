@@ -174,6 +174,18 @@ async function worker() {
     if (stage === "navigation") check(!cleaned, "no restoration on replacement document");
   }
   chrome.scripting.executeScript = native;
+  // A closed tab rejects tabs.get: report the change, not the browser's error.
+  tabs.captureVisibleTab = async () => dataUrl;
+  const getTab = tabs.get;
+  tabs.get = async () => {
+    throw Error("No tab with id: 1.");
+  };
+  const gone = await send("visible");
+  check(!gone.ok && gone.error === chrome.i18n.getMessage("pageChanged"), "closed tab");
+  tabs.get = getTab;
+  // The editor opens beside the source, never in another focused window.
+  const shot = await send("visible");
+  check(shot.ok && fixture.opened.at(-1).windowId === tab.windowId, "editor in source window");
   const second = { ...tab, id: 50, windowId: 50 };
   tabs.get = async (id) => (id === 50 ? second : tab);
   const times = [];

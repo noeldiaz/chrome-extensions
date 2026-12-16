@@ -12,7 +12,6 @@ All 36 follow-up recommendations were approved. Of these, 33 are applied locally
 
 | Finding | Remaining verification | Risk |
 | --- | --- | --- |
-| [AUD-009](#aud-009) · Screener | Navigate and withdraw real active-tab access mid-capture in disposable browser profiles. Verify abort, cleanup and retry. | Wrong source image or unclear recovery |
 | [AUD-023](#aud-023) · All six | Run clean and upgrade installs at supported minimum versions with signed packages. Repeat on Firefox, native Safari and Edge. | Undetected compatibility or migration failures |
 | [AUD-027](#aud-027) · Blocker | Replace a longer policy with a shorter one and roll back both effective lists on a disposable managed Windows host. | Previously allowed sites may remain allowed |
 
@@ -474,7 +473,9 @@ screener/background.js serializes per window, checks source around shots and obs
 - **Dependencies and delivery** — Start independently in background.js. Coordinate job ownership with [AUD-041](#aud-041) and [AUD-042](#aud-042). Fall back to explicit recapture on uncertain identity.
 - **Acceptance criteria**
   - [x] With fake permitted tabs switch between measurement and shot, during selection and during the last tile. Discard job, no editor with mixed pixels, no cleanup applied to a new document.
-  - [ ] Stable page and separate windows still capture correctly. Repeat with permission revoked and ensure clear retry message.
+  - [x] Stable page and separate windows still capture correctly. Repeat with permission revoked and ensure clear retry message.
+
+> **2026-12-15 · Verified** — Chrome 159, Windows 11 VM, unpacked build, real activeTab grants. Navigation, tab switch and tab close mid-capture each abort with no editor and no cleanup on the new document; a retry succeeds. Fixed on the way: full-page capture failed outright on a 2× display (pixel budget, now truncates); a finished capture opened its editor in the focused window and aborted that window's capture (now opens beside its source); aborts showed raw browser errors (now "The page changed during capture. Go back to the page and try again.").
 
 <a id="aud-010"></a>
 
