@@ -641,6 +641,26 @@ async function editor() {
     await click("#geoLocate");
   }
   check(Number(el("#geoLat").value) === 32, "geo");
+  // AUD-036: an out-of-range field is flagged and blocks output; the corrected
+  // poles/antimeridian code decodes back to exactly what was typed.
+  await new Promise((done) => document.head.append(Object.assign(document.createElement("script"), { src: "vendor/jsqr.js", onload: done })));
+  const decode = async () => {
+    await wait(60);
+    const source = el("#qrMount canvas") || el("#qrMount svg");
+    const img = source.tagName === "canvas" || source instanceof HTMLCanvasElement ? source
+      : await createImageBitmap(new Blob([new XMLSerializer().serializeToString(source)], { type: "image/svg+xml" })).catch(() => null);
+    const c = new OffscreenCanvas(img.width, img.height), g = c.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, img.width, img.height); g.drawImage(img, 0, 0);
+    return jsQR(g.getImageData(0, 0, img.width, img.height).data, img.width, img.height)?.data;
+  };
+  for (const [lat, lng, ok] of [["91", "0", false], ["-90", "abc", false], ["", "", false], ["-90", "-180", true], ["90", "180", true], ["0", "0", true]]) {
+    await type("geo");
+    await input("#geoLat", lat);
+    await input("#geoLng", lng);
+    const flagged = el("#geoLat").getAttribute("aria-invalid") === "true" || el("#geoLng").getAttribute("aria-invalid") === "true";
+    if (!ok) check(flagged && el("#save").disabled && !el("#empty").hidden && el("#empty").textContent.includes("90"), "geo rejected " + lat + "," + lng);
+    else check(!flagged && !el("#save").disabled && (await decode()) === "geo:" + lat + "," + lng, "geo decodes " + lat + "," + lng);
+  }
   Object.defineProperty(navigator, "geolocation", { value: null });
   await click("#geoLocate");
   await type("text");

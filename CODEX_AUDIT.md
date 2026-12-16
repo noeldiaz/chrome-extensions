@@ -634,8 +634,10 @@ QRmaker editor strips unused open Wi-Fi password, avoids raw payload titles and 
 - **Proposed scope** — Minimize retained fields, clear unused passwords, default sensitive types to no automatic history and use neutral titles. Transfer editor content via short-lived handles. Offer explicit retention and legacy review, mask list content, warn about backups. Keep ordinary history useful.
 - **Dependencies and delivery** — Agree on sensitive history retention before [AUD-002](#aud-002) adapter rollout. Preserve existing data for deliberate review or deletion. Coordinate URL transfer with [AUD-032](#aud-032).
 - **Acceptance criteria**
-  - [ ] Switch protected Wi-Fi to open with dummy data, export, reopen and inspect title, URL, history and backup. No unused password survives. Test protected code with history disabled and separately consented storage.
-  - [ ] Open a scanned contact for editing, verify clean URL, one-use transfer and user-driven clear. Ordinary URL history still reopens without unrelated source parameters.
+  - [x] Switch protected Wi-Fi to open with dummy data, export, reopen and inspect title, URL, history and backup. No unused password survives. Test protected code with history disabled and separately consented storage.
+  - [x] Open a scanned contact for editing, verify clean URL, one-use transfer and user-driven clear. Ordinary URL history still reopens without unrelated source parameters.
+
+> **2026-12-15 · Verified** — `qrmaker/test/lib.test.js` ("buildWifi drops the password for an open network") proves no unused password reaches the payload; `tools/qa/qrmaker.mjs` covers private auto-save blocked, explicit save only after consent ("sensitive consent", both decisions) and the masked history row. `qrmaker/test/handoff.test.js` proves scan→editor transfers are single use and expire, and "internal page reset" proves a clean editor URL afterwards.
 
 <a id="aud-017"></a>
 
@@ -657,8 +659,10 @@ qrmaker/idb.js awaits transaction completion and refuses missing-row updates. ed
 - **Proposed scope** — Return a committed result or typed failure to explicit Save. Keep exporting independent, distinguish unavailable history from empty, require an existing row or explicit Save As for stale bindings, preserve the cap.
 - **Dependencies and delivery** — Coordinate history format with [AUD-016](#aud-016). No destructive backfill. Retain schema compatibility and test existing v2 records before upgrade.
 - **Acceptance criteria**
-  - [ ] Reject an IDB transaction, retain edits, display retry and never show success. Retry and reopen exactly one saved entry. A failed read shows error rather than empty.
-  - [ ] Clear in another tab before re-exporting an old record. No automatic resurrection, Save As must be explicit. Verify ordinary update and 200-entry pruning.
+  - [x] Reject an IDB transaction, retain edits, display retry and never show success. Retry and reopen exactly one saved entry. A failed read shows error rather than empty.
+  - [x] Clear in another tab before re-exporting an old record. No automatic resurrection, Save As must be explicit. Verify ordinary update and 200-entry pruning.
+
+> **2026-12-15 · Verified** — `tools/qa/qrmaker.mjs`: IDB open failure returns no save ("storage failure") with edits kept; duplicate/invalid imports roll back ("transaction rollback"); a failed history read shows the error; clearing history then saving an old record does not recreate it ("deleted history stays deleted") and Save as new is explicit ("save as offered"); ordinary update and 200-entry pruning ("retention and dedup").
 
 <a id="aud-018"></a>
 
@@ -682,6 +686,8 @@ Preset saves include SHA-256 of selected logo and editor/popup resolve by actual
 - **Acceptance criteria**
   - [x] Create different first logos on A and B then sync A’s preset. B must show missing or verified corresponding logo, never its unrelated first image.
   - [ ] Remove a logo or unset default with popup open. No residual image. Reopen a legacy local preset and verify deliberate remapping survives restart.
+
+> **2026-12-15 · Needs lab** — Missing, conflicting and matching logo digests pass in the harness. Removing a logo while a popup is open in another context, and remapping that survives a browser restart, need a real profile.
 
 <a id="aud-019"></a>
 
@@ -967,7 +973,9 @@ Favorite name and removal controls now identify the exact hex. Owner to approve 
 - **Dependencies and delivery** — Independent result view consent work. Coordinate thumbnail cleanup with [AUD-033](#aud-033) and retain existing local-only decode path.
 - **Acceptance criteria**
   - [x] With an instrumented fake image setter and fetch, check no remote assignment or fetch before authorization or on denial. One authorized fetch per image.
-  - [ ] Verify cached grant, local file, data image and failed fetch independently. No prior thumbnail returned for failed scan.
+  - [x] Verify cached grant, local file, data image and failed fetch independently. No prior thumbnail returned for failed scan.
+
+> **2026-12-15 · Verified** — `tools/qa/qrmaker.mjs` covers the cached grant ("granted"), a denied grant keeping Retry with no fetch ("grant retry"), local file and data-image scans, and a failed fetch or decode clearing the prior thumbnail ("image error"). The 2026-12-12 Chrome 158 run confirmed one no-redirect fetch per approval.
 
 <a id="aud-032"></a>
 
@@ -990,7 +998,9 @@ background.js, sync.js and result.js use unique one-use refs, cleanup on failed 
 - **Dependencies and delivery** — Define a shared short-lived handoff format with [AUD-016](#aud-016). Expire the legacy singleton and require rescan if correlation is uncertain.
 - **Acceptance criteria**
   - [x] Complete two scans out of order, open windows in reverse, verify each receives only its own results and duplicate reads are empty.
-  - [ ] Simulate restricted tab, storage refusal, closed window and expiry. Distinct recoverable errors and no orphan beyond retention.
+  - [x] Simulate restricted tab, storage refusal, closed window and expiry. Distinct recoverable errors and no orphan beyond retention.
+
+> **2026-12-15 · Verified** — `qrmaker/test/handoff.test.js` checks reversed, duplicate, expired and refused claims; `tools/qa/qrmaker.mjs` covers storage refusal and a tab-open failure ("failed handoff"), expired transfers in both page and image modes ("expired transfer") and restricted pages.
 
 <a id="aud-033"></a>
 
@@ -1006,7 +1016,11 @@ background.js, sync.js and result.js use unique one-use refs, cleanup on failed 
 - **Dependencies and delivery** — After [AUD-031](#aud-031) and [AUD-032](#aud-032) in result.js. Keep a file-only fallback when camera access is unavailable.
 - **Acceptance criteria**
   - [ ] Fake delayed camera start followed by file drop and repeat start. All superseded tracks stop, only latest result actionable. Close mid-prompt and verify late grant cleanup.
-  - [ ] Scan valid then unreadable images repeatedly. No stale Go/Copy or accumulated live object URLs. Hit and manual Stop release the current camera.
+  - [x] Scan valid then unreadable images repeatedly. No stale Go/Copy or accumulated live object URLs. Hit and manual Stop release the current camera.
+
+> **2026-12-15 · Needs lab** — Synthetic delayed tracks and late grants pass in Chromium; closing the tab during a real OS camera prompt needs real hardware.
+
+> **2026-12-15 · Verified** — `tools/qa/qrmaker.mjs` repeats valid→unreadable scans with no stale Go/Copy, releases bitmaps and object URLs, and stops the current camera on hit and on manual Stop ("camera released", ≥5 track stops).
 
 <a id="aud-034"></a>
 
@@ -1028,8 +1042,12 @@ Editor merges latest presets under lock, rejects same-ID collisions and retains 
 - **Proposed scope** — Await transaction completion and abort, bound serialized preset size or partition with versioned migration. Reconcile simultaneous edits by ID and retain rejected drafts. Avoid reading the entire logo library for one reference.
 - **Dependencies and delivery** — Coordinate preset identity with [AUD-018](#aud-018) and backup compatibility with [AUD-002](#aud-002). Stage any key migration using a verified copy.
 - **Acceptance criteria**
-  - [ ] Force transaction abort after add request success, then retry. No phantom logo. Reject oversized sync write, keep changes editable with clear recovery.
+  - [x] Force transaction abort after add request success, then retry. No phantom logo. Reject oversized sync write, keep changes editable with clear recovery.
   - [ ] Save from two editors, reload and verify both disjoint changes, default identity and old-schema compatibility.
+
+> **2026-12-15 · Needs lab** — Needs two real editors signed in to one account.
+
+> **2026-12-15 · Verified** — `tools/qa/qrmaker.mjs`: an aborted logo transaction leaves no phantom logo and the upload stays retryable ("transaction rollback", "logos"); a rejected preset write keeps the design editable and retries to a saved preset with its content-hash logo ("preset saved", "logo hash").
 
 <a id="aud-035"></a>
 
@@ -1067,8 +1085,10 @@ qrmaker/lib.js validates complete bounded decimals. Tests passed zero, poles, lo
 - **Proposed scope** — Parse complete decimal fields, enforce latitude and longitude bounds, show field errors and disable export until corrected. Preserve signs, zero and geolocation callback.
 - **Dependencies and delivery** — Independent pure helper and editor validation. Do not rewrite previously saved locations silently.
 - **Acceptance criteria**
-  - [ ] Check both poles, ±180 longitude and zero produce valid codes. Reject out-of-range, empty, partial and nonfinite input with focused explanation.
-  - [ ] Test scan-to-edit of coordinates, denied geolocation and manual correction, then decode the result.
+  - [x] Check both poles, ±180 longitude and zero produce valid codes. Reject out-of-range, empty, partial and nonfinite input with focused explanation.
+  - [x] Test scan-to-edit of coordinates, denied geolocation and manual correction, then decode the result.
+
+> **2026-12-15 · Verified** — `qrmaker/test/lib.test.js` ("geo uses complete bounded decimals") covers both poles, ±180 and zero, and rejects empty, partial, nonfinite, hex and out-of-range input. `tools/qa/qrmaker.mjs` runs the editor: an invalid field sets aria-invalid, disables Save and shows the range explanation; -90,-180 / 90,180 / 0,0 render codes that jsQR decodes back exactly; denied, unavailable and timed-out geolocation then a manual fix are exercised ("geo").
 
 <a id="aud-037"></a>
 
